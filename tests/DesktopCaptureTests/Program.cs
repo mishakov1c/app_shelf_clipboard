@@ -388,16 +388,28 @@ internal static class CaptureTests
         await Task.Run(()=>((ValuePattern)search.GetCurrentPattern(ValuePattern.Pattern)).SetValue("restart on"));
         AutomationElement? item=null;
         var sw=Stopwatch.StartNew();
+        string observed="not queried";
         while(sw.ElapsedMilliseconds<8000)
         {
             item=await Task.Run(()=>{
                 var list=ManagerControl("HistoryList");
-                var items=list?.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem));
-                return items?.Count==1?items[0]:null;
+                if(list==null){observed="list unavailable";return null;}
+                // WPF GridView exposes rows as DataItem, unlike plain ListView's ListItem.
+                var items=list.FindAll(TreeScope.Descendants,new OrCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.DataItem),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem)));
+                var rows=items.Cast<AutomationElement>().Where(x=>x.TryGetCurrentPattern(SelectionItemPattern.Pattern,out _)).ToArray();
+                var root=AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(
+                    new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),
+                    new PropertyCondition(AutomationElement.NameProperty,"AppShelf — Clipboard")));
+                bool shownOne=root?.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"Recording on · Shown: 1"))!=null;
+                observed=$"selectable rows={rows.Length}; shown one={shownOne}; list control={list.Current.ControlType.ProgrammaticName}";
+                return shownOne&&rows.Length==1?rows[0]:null;
             });
             if(item!=null)break;await Task.Delay(100);
         }
-        if(item==null)throw new InvalidOperationException("Search did not narrow list to one item");
+        if(item==null)throw new InvalidOperationException("Search did not narrow list to one selectable item: "+observed);
+        Log("history search narrowed to one row","PASS",observed);
         await Task.Run(()=>((SelectionItemPattern)item.GetCurrentPattern(SelectionItemPattern.Pattern)).Select());
         var preview=await ManagerWait("HistoryPreviewText");
         bool got=false;sw.Restart();
@@ -409,7 +421,13 @@ internal static class CaptureTests
         Check(got,"history search and full text preview");
         var pin=await ManagerWait("HistoryPin");await Task.Run(()=>((InvokePattern)pin.GetCurrentPattern(InvokePattern.Pattern)).Invoke());
         var fav=await ManagerWait("HistoryFavorite");
-        sw.Restart();while(sw.ElapsedMilliseconds<8000&&!await Task.Run(()=>fav.Current.IsEnabled))await Task.Delay(100);
+        sw.Restart();bool pinReflected=false;
+        while(sw.ElapsedMilliseconds<8000)
+        {
+            pinReflected=await Task.Run(()=>ManagerControl("HistoryPin")?.Current.Name=="Unpin"&&fav.Current.IsEnabled);
+            if(pinReflected)break;await Task.Delay(100);
+        }
+        Check(pinReflected,"pin reflected in UI after transaction");
         await Task.Run(()=>((InvokePattern)fav.GetCurrentPattern(InvokePattern.Pattern)).Invoke());
         var path=Db;
         await Until(()=>{
