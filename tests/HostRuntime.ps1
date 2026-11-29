@@ -9,9 +9,11 @@ $temp = Join-Path $env:LOCALAPPDATA ('Temp\opencode\ClipboardHost-' + [guid]::Ne
 [void][IO.Directory]::CreateDirectory($temp)
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
-    $package = Join-Path $root 'artifacts\ClipboardPlugin-0.2.0.asplugin'
+    $package = Join-Path $root 'artifacts\ClipboardPlugin-0.3.0.asplugin'
     $harness = @'
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -22,7 +24,7 @@ using AppShelf;
 
 public static class ClipboardHostTests
 {
-    const string Id = "mishakov1c.clipboard", Version = "0.2.0";
+    const string Id = "mishakov1c.clipboard", Version = "0.3.0";
     delegate bool WindowCallback(IntPtr hwnd, IntPtr state);
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr state);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -93,8 +95,8 @@ public static class ClipboardHostTests
                     commands[0].Label == (en ? "Clipboard history" : "История буфера"), "Host handshake/locale");
                 string history = en ? "AppShelf — Clipboard" : "AppShelf — Буфер обмена";
                 string settings = en ? "ClipboardPlugin — Settings" : "ClipboardPlugin — Настройки";
-                string body = en ? "Development 0.2.0. Recording requires explicit consent; history is not encrypted."
-                    : "Разработка 0.2.0. Запись только после явного включения; история не зашифрована.";
+                string body = en ? "Development 0.3.0. Recording requires explicit consent; history is not encrypted."
+                    : "Разработка 0.3.0. Запись только после явного включения; история не зашифрована.";
                 runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
                 runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
                 Wait(delegate { return Window(pid, history) != IntPtr.Zero && Window(pid, settings) != IntPtr.Zero; }, "Windows not opened");
@@ -123,8 +125,26 @@ public static class ClipboardHostTests
             }
             // Same disposal path used by the host at shutdown.
             Exited(pid);
-            Assert(Directory.GetFiles(store.GetDataDirectory(Id), "*", SearchOption.AllDirectories).Length == 0,
-                "Background recorded without explicit consent");
+            // Closing a window now saves normal bounds; that is not recording history.
+            // Permit only the two exact root placement files and validate their entire schema.
+            string data = store.GetDataDirectory(Id);
+            string[] placementFiles = new[] { Path.Combine(data, "history.window.json"), Path.Combine(data, "settings.window.json") };
+            foreach (string file in Directory.GetFiles(data, "*", SearchOption.AllDirectories))
+                Assert(placementFiles.Contains(file, StringComparer.OrdinalIgnoreCase), "Unexpected data file without explicit consent");
+            foreach (string file in placementFiles)
+            {
+                Assert(File.Exists(file) && new FileInfo(file).Length < 4096, "Missing or oversized window placement");
+                var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(
+                    typeof(Dictionary<string, double>),
+                    new System.Runtime.Serialization.Json.DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true });
+                using (var stream = File.OpenRead(file))
+                {
+                    var bounds = (Dictionary<string, double>)serializer.ReadObject(stream);
+                    Assert(bounds.Count == 4 && new[] { "X", "Y", "Width", "Height" }.All(bounds.ContainsKey) &&
+                        bounds.Values.All(x => !double.IsNaN(x) && !double.IsInfinity(x)) &&
+                        bounds["Width"] > 0 && bounds["Height"] > 0, "Invalid placement metadata");
+                }
+            }
             store.Remove(Id);
             Assert(store.List().Count == 0, "Uninstall failed");
             Console.WriteLine("PASS " + locale + ": trust, install disabled, enable, real windows/content, restore/reopen, ping, disable, host runtime shutdown, uninstall");

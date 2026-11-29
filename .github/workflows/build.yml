@@ -8,7 +8,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
@@ -25,13 +25,15 @@ jobs:
         shell: powershell
         run: dotnet run --project tests/HistoryTests/HistoryTests.csproj -c Release
       - name: Build package
+        id: package
         shell: powershell
         run: .\Build.ps1
       - name: Protocol smoke test (no clipboard capture)
+        id: unpack
         timeout-minutes: 2
         shell: powershell
         run: |
-          $archive = 'artifacts/ClipboardPlugin-0.2.0.asplugin'
+          $archive = 'artifacts/ClipboardPlugin-0.3.0.asplugin'
           Copy-Item $archive "$env:RUNNER_TEMP\clipboard-test.zip"
           Expand-Archive "$env:RUNNER_TEMP\clipboard-test.zip" "$env:RUNNER_TEMP\clipboard-test"
           .\tests\ProtocolSmoke.ps1 -Exe "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" -Utf8ParentInput
@@ -45,11 +47,47 @@ jobs:
         run: |
           dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\clipboard-capture-report"
           if ($LASTEXITCODE -ne 0) { throw "Desktop capture acceptance failed" }
+      - name: Stress 5000 entries, retention, search and rapid image selection
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.unpack.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\clipboard-stress" --stress
+          if ($LASTEXITCODE -ne 0) { throw "Desktop stress acceptance failed" }
+      - name: Checkout previous tested manager for matched benchmark
+        id: baseline
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.unpack.outcome == 'success' }}
+        uses: actions/checkout@v5
+        with:
+          ref: 89840aadb7442c5405430f7b523dcb0c483fd0f6
+          path: benchmark-baseline
+          persist-credentials: false
+      - name: Compare matched idle states on the same runner
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File benchmark-baseline/Build.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Baseline build failed" }
+          Copy-Item benchmark-baseline/artifacts/ClipboardPlugin-0.3.0.asplugin "$env:RUNNER_TEMP\clipboard-baseline.zip"
+          Expand-Archive "$env:RUNNER_TEMP\clipboard-baseline.zip" "$env:RUNNER_TEMP\clipboard-baseline"
+          foreach ($variant in @('baseline','candidate')) {
+            $plugin = if ($variant -eq 'baseline') { "$env:RUNNER_TEMP\clipboard-baseline\bin\ClipboardPlugin.exe" } else { "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" }
+            Write-Host "BENCHMARK $variant"
+            dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- $plugin "$env:RUNNER_TEMP\clipboard-benchmark-$variant" --benchmark
+            if ($LASTEXITCODE -ne 0) { throw "Benchmark failed: $variant" }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: clipboard-capture-report
-          path: ${{ runner.temp }}/clipboard-capture-report/capture-report.json
+          path: |
+            ${{ runner.temp }}/clipboard-capture-report/capture-report.json
+            ${{ runner.temp }}/clipboard-capture-report/history-manager.png
+            ${{ runner.temp }}/clipboard-capture-report/settings-window.png
+            ${{ runner.temp }}/clipboard-stress/capture-report.json
+            ${{ runner.temp }}/clipboard-benchmark-baseline/capture-report.json
+            ${{ runner.temp }}/clipboard-benchmark-candidate/capture-report.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:

@@ -6,18 +6,47 @@ namespace ClipboardPlugin;
 // Dedicated background STA: native delayed rendering and database work never block the WPF/IPC dispatcher.
 internal sealed class ClipboardMonitor(string directory) : IDisposable
 {
-    private readonly object gate=new();
+    private readonly object gate=new(), storageGate=new();
+    private int maintenanceRunning;
+    private volatile bool initialized;
+    internal bool Ready=>initialized;
+    internal async Task InitializeAsync()
+    {
+        await MaintainAsync();initialized=true;
+    }
+    internal async Task MaintainAsync()
+    {
+        if(Interlocked.Exchange(ref maintenanceRunning,1)!=0)return;
+        try{await Task.Run(()=>{
+            lock(storageGate){
+                if(!System.IO.File.Exists(System.IO.Path.Combine(directory,"history.sqlite3")))return;
+                using var store=new HistoryStore(directory);store.Maintain(DateTimeOffset.UtcNow);Publish(store);
+            }
+        });}
+        catch{if(status=="off")status="error";}
+        finally{Interlocked.Exchange(ref maintenanceRunning,0);}
+    }
+    private void Publish(HistoryStore store)
+    {Interlocked.Exchange(ref count,store.Count());Interlocked.Increment(ref revision);}
+    internal void Mutate(Action<HistoryStore> action)
+    {
+        lock(storageGate){
+            if(!System.IO.File.Exists(System.IO.Path.Combine(directory,"history.sqlite3")))return;
+            using var store=new HistoryStore(directory);action(store);Publish(store);
+        }
+    }
     private CancellationTokenSource? stop;
     private Dispatcher? worker;
     private volatile string status="off";
-    private long count;
+    private long count,revision;
+    internal long Revision => Interlocked.Read(ref revision);
     internal string Status => status;
     internal long Count => Interlocked.Read(ref count);
     internal bool Start(IEnumerable<string> extra)
     {
         lock(gate)
         {
-            if(stop!=null) return false;
+            if(stop!=null||!initialized) return false;
             var exclusions=new HashSet<string>(extra,StringComparer.OrdinalIgnoreCase)
             { "KeePass.exe","KeePassXC.exe","1Password.exe","Bitwarden.exe","ClipboardPlugin.exe" };
             stop=new CancellationTokenSource();
@@ -55,8 +84,11 @@ internal sealed class ClipboardMonitor(string directory) : IDisposable
                 }
                 if(clip!=null && !token.IsCancellationRequested)
                 {
-                    if(!store!.Save(clip,DateTimeOffset.UtcNow,token)) { Fault(); return; }
-                    Interlocked.Exchange(ref count,store.Count());
+                    lock(storageGate){
+                        token.ThrowIfCancellationRequested();
+                        if(!store!.Save(clip,DateTimeOffset.UtcNow,token)) { Fault(); return; }
+                        Publish(store);
+                    }
                 }
             }
             catch(OperationCanceledException) { }
@@ -79,13 +111,13 @@ internal sealed class ClipboardMonitor(string directory) : IDisposable
         {
             lock(gate) worker=dispatcher;
             token.ThrowIfCancellationRequested();
-            store=new HistoryStore(directory);
-            store.Maintain(DateTimeOffset.UtcNow);
-            Interlocked.Exchange(ref count,store.Count());
+            lock(storageGate){
+                store=new HistoryStore(directory);store.Maintain(DateTimeOffset.UtcNow);Publish(store);
+            }
             retry=new DispatcherTimer(DispatcherPriority.Background,dispatcher){Interval=TimeSpan.FromMilliseconds(100)};
             retry.Tick+=(_,_)=>{retry.Stop();Capture();};
             maintenance=new DispatcherTimer(DispatcherPriority.Background,dispatcher){Interval=TimeSpan.FromHours(1)};
-            maintenance.Tick+=(_,_)=>{try { if(!token.IsCancellationRequested){store.Maintain(DateTimeOffset.UtcNow); Interlocked.Exchange(ref count,store.Count());} } catch { Fault(); }};
+            maintenance.Tick+=(_,_)=>{try { if(!token.IsCancellationRequested){lock(storageGate){store.Maintain(DateTimeOffset.UtcNow);Publish(store);}} } catch { Fault(); }};
             source=new HwndSource(new HwndSourceParameters("ClipboardPlugin listener"){ParentWindow=new IntPtr(-3),WindowStyle=0,Width=0,Height=0});
             source.AddHook(Hook);
             if(!NativeClipboard.AddClipboardFormatListener(source.Handle)) throw new InvalidOperationException();

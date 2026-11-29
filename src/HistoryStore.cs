@@ -38,25 +38,120 @@ internal sealed class HistoryStore : IDisposable
                 if (Convert.ToInt64(check.ExecuteScalar()) != 4096) throw new InvalidDataException("Unexpected database page size.");
                 check.CommandText = "PRAGMA max_page_count=63488"; // 248 MiB, journal has reserved headroom
                 if (Convert.ToInt64(check.ExecuteScalar()) > 63488) throw new InvalidDataException("Database exceeds quota.");
-                check.CommandText = "PRAGMA user_version";
-                long version = Convert.ToInt64(check.ExecuteScalar());
-                if (version != 0 && version != 1) throw new InvalidDataException("Unsupported history schema.");
             }
-            Execute("""
-                CREATE TABLE IF NOT EXISTS history(
-                  id INTEGER PRIMARY KEY,
-                  digest BLOB NOT NULL UNIQUE,
-                  source TEXT NOT NULL,
-                  captured INTEGER NOT NULL,
-                  payload BLOB NOT NULL,
-                  bytes INTEGER NOT NULL,
-                  pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))
-                );
-                CREATE INDEX IF NOT EXISTS history_age ON history(pinned,captured,id);
-                PRAGMA user_version=1;
-                """);
+            Upgrade();
         }
         catch { db.Dispose(); throw; }
+    }
+    private void Upgrade()
+    {
+        using (var current=db.CreateCommand())
+        {
+            current.CommandText="PRAGMA user_version";
+            if(Convert.ToInt64(current.ExecuteScalar())==2)return;
+        }
+        // The schema transition and metadata backfill are atomic. Concurrent readers/writers
+        // either see the old schema or the completed version, never a partial migration.
+        using var tx = db.BeginTransaction();
+        using var check = Command(tx, "PRAGMA user_version");
+        long version = Convert.ToInt64(check.ExecuteScalar());
+        if (version == 2) { tx.Commit(); return; }
+        if (version is not (0 or 1)) throw new InvalidDataException("Unsupported history schema.");
+        if (version == 0)
+        {
+            using var create = Command(tx, """
+                CREATE TABLE IF NOT EXISTS history(
+                  id INTEGER PRIMARY KEY, digest BLOB NOT NULL UNIQUE, source TEXT NOT NULL,
+                  captured INTEGER NOT NULL, payload BLOB NOT NULL, bytes INTEGER NOT NULL,
+                  pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+                  favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)),
+                  summary TEXT NOT NULL DEFAULT '', formats INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS history_age ON history(pinned,captured,id);
+                """);
+            create.ExecuteNonQuery();
+        }
+        else
+        {
+            using (var alter = Command(tx, """
+                ALTER TABLE history ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1));
+                ALTER TABLE history ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+                ALTER TABLE history ADD COLUMN formats INTEGER NOT NULL DEFAULT 0;
+                """)) alter.ExecuteNonQuery();
+            long last=0;
+            while (true)
+            {
+                long id; byte[] payload;
+                using (var next=Command(tx,"SELECT id,payload FROM history WHERE id>$id ORDER BY id LIMIT 1",("$id",last)))
+                using (var reader=next.ExecuteReader())
+                {
+                    if(!reader.Read())break;
+                    id=reader.GetInt64(0);payload=(byte[])reader[1];
+                }
+                var meta=HistoryContent.Describe(HistoryContent.Decode(payload));
+                using var update=Command(tx,"UPDATE history SET summary=$summary,formats=$formats WHERE id=$id",
+                    ("$summary",meta.Summary),("$formats",(int)meta.Formats),("$id",id));
+                update.ExecuteNonQuery();last=id;
+            }
+        }
+        using var set=Command(tx,"PRAGMA user_version=2");set.ExecuteNonQuery();tx.Commit();
+    }
+    internal IReadOnlyList<HistoryEntry> List(string query, ClipFormats filter, bool favorites, bool pinned, CancellationToken token)
+    {
+        var result=new List<HistoryEntry>();
+        using(var cmd=db.CreateCommand())
+        {
+            cmd.CommandText="SELECT hex(digest),source,captured,bytes,pinned,favorite,summary,formats FROM history WHERE ($filter=0 OR (formats & $filter)<>0)"+
+                " AND ($favorites=0 OR favorite=1) AND ($pinned=0 OR pinned=1) ORDER BY pinned DESC,captured DESC,id DESC";
+            cmd.Parameters.AddWithValue("$filter",(int)filter);cmd.Parameters.AddWithValue("$favorites",favorites?1:0);cmd.Parameters.AddWithValue("$pinned",pinned?1:0);
+            using var reader=cmd.ExecuteReader();
+            while(reader.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                result.Add(new HistoryEntry(reader.GetString(0),reader.GetString(1),reader.GetInt64(2),reader.GetInt64(3),
+                    reader.GetInt64(4)!=0,reader.GetInt64(5)!=0,reader.GetString(6),(ClipFormats)reader.GetInt64(7)));
+            }
+        }
+        if(query.Length==0)return result;
+        // Release the SQLite reader between large payload reads so monitoring is not blocked by a long search.
+        var matched=new List<HistoryEntry>();
+        foreach(var row in result)
+        {
+            token.ThrowIfCancellationRequested();
+            if(row.Source.Contains(query,StringComparison.OrdinalIgnoreCase)||row.Summary.Contains(query,StringComparison.OrdinalIgnoreCase))
+                matched.Add(row);
+            else if((row.Formats&(ClipFormats.Text|ClipFormats.Html|ClipFormats.Rtf|ClipFormats.Files))!=0 &&
+                Read(row.Key) is { } parts&&HistoryContent.Matches(parts,query,token))matched.Add(row);
+        }
+        return matched;
+    }
+    internal IReadOnlyList<ClipPart>? Read(string key)
+    {
+        using var cmd=db.CreateCommand();cmd.CommandText="SELECT payload,digest FROM history WHERE digest=$digest";
+        cmd.Parameters.AddWithValue("$digest",Convert.FromHexString(key));
+        using var reader=cmd.ExecuteReader();
+        if(!reader.Read())return null;
+        var payload=(byte[])reader[0];
+        if(!SHA256.HashData(payload).SequenceEqual((byte[])reader[1]))throw new InvalidDataException("History integrity check failed.");
+        return HistoryContent.Decode(payload);
+    }
+    internal void SetFlag(string key,bool pin,bool value)
+    {
+        using var tx=db.BeginTransaction();
+        // Field is selected from two fixed identifiers, never user input.
+        using var cmd=Command(tx,"UPDATE history SET "+(pin?"pinned":"favorite")+"=$value WHERE digest=$digest",
+            ("$value",value?1:0),("$digest",Convert.FromHexString(key)));
+        cmd.ExecuteNonQuery();tx.Commit();
+    }
+    internal void Delete(string key)
+    {
+        using var tx=db.BeginTransaction();using var cmd=Command(tx,"DELETE FROM history WHERE digest=$digest",("$digest",Convert.FromHexString(key)));
+        cmd.ExecuteNonQuery();tx.Commit();
+    }
+    internal void Clear(bool includePinned)
+    {
+        using var tx=db.BeginTransaction();using var cmd=Command(tx,includePinned?"DELETE FROM history":"DELETE FROM history WHERE pinned=0");
+        cmd.ExecuteNonQuery();tx.Commit();
     }
     private void Execute(string sql)
     {
@@ -137,8 +232,9 @@ internal sealed class HistoryStore : IDisposable
             using var remove = Command(tx,"DELETE FROM history WHERE id=$id",("$id",id));
             remove.ExecuteNonQuery(); count--; size-=bytes;
         }
-        using (var insert = Command(tx, "INSERT INTO history(digest,source,captured,payload,bytes) VALUES($digest,$source,$time,$payload,$bytes)",
-            ("$digest",hash),("$source",clip.Source),("$time",now),("$payload",payload),("$bytes",payload.Length)))
+        var meta=HistoryContent.Describe(clip.Parts);
+        using (var insert = Command(tx, "INSERT INTO history(digest,source,captured,payload,bytes,summary,formats) VALUES($digest,$source,$time,$payload,$bytes,$summary,$formats)",
+            ("$digest",hash),("$source",clip.Source),("$time",now),("$payload",payload),("$bytes",payload.Length),("$summary",meta.Summary),("$formats",(int)meta.Formats)))
             insert.ExecuteNonQuery();
         cancellation.ThrowIfCancellationRequested(); tx.Commit(); return true;
     }
