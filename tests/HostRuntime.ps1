@@ -12,6 +12,8 @@ try {
     $package = Join-Path $root 'artifacts\ClipboardPlugin-0.3.0.asplugin'
     $harness = @'
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
