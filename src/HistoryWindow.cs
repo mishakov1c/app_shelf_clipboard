@@ -17,6 +17,10 @@ internal sealed class HistoryWindow : Window
     private readonly Func<string> monitorStatus;
     private readonly Func<long> revision;
     private readonly Func<long> monitorCount;
+    private readonly Action<Action<HistoryStore>> mutateHistory;
+    private readonly SemaphoreSlim renderGate=new(1,1);
+    private CancellationTokenSource? renderWork;
+    private string? readError;
     private readonly TextBox search=new(){MinWidth=180};
     private readonly ComboBox filter=new(){MinWidth=110};
     private readonly CheckBox onlyFavorite=new(),onlyPinned=new();
@@ -44,9 +48,9 @@ internal sealed class HistoryWindow : Window
     private sealed record Item(HistoryEntry Entry,string Summary,string Kind,string Time,string Source,string Marks);
     private sealed record FormatOption(ClipPart Part,string Label){public override string ToString()=>Label;}
     private static void Id(FrameworkElement c,string id)=>System.Windows.Automation.AutomationProperties.SetAutomationId(c,id);
-    internal HistoryWindow(string directory,bool english,Func<string> monitorStatus,Func<long> revision,Func<long> monitorCount)
+    internal HistoryWindow(string directory,bool english,Func<string> monitorStatus,Func<long> revision,Func<long> monitorCount,Action<Action<HistoryStore>> mutateHistory)
     {
-        this.directory=directory;this.english=english;this.monitorStatus=monitorStatus;this.revision=revision;this.monitorCount=monitorCount;
+        this.directory=directory;this.english=english;this.monitorStatus=monitorStatus;this.revision=revision;this.monitorCount=monitorCount;this.mutateHistory=mutateHistory;
         Title=T("AppShelf — Буфер обмена","AppShelf — Clipboard");
         Width=1000;Height=650;MinWidth=550;MinHeight=420;WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Background=new SolidColorBrush(Color.FromRgb(17,24,39));Foreground=Brushes.White;FontFamily=new FontFamily("Segoe UI");
@@ -110,7 +114,7 @@ internal sealed class HistoryWindow : Window
         };
         Content=root;UpdateButtons();UpdateStatus();
         Loaded+=async (_,_)=>{lastRevision=revision();refresh.Start();await LoadList();};
-        Closed+=(_,_)=>{closed=true;refresh.Stop();debounce.Stop();listWork?.Cancel();previewWork?.Cancel();selectedParts=null;bitmap=null;image.Source=null;text.Clear();list.ItemsSource=null;};
+        Closed+=(_,_)=>{closed=true;refresh.Stop();debounce.Stop();listWork?.Cancel();previewWork?.Cancel();renderWork?.Cancel();formats.ItemsSource=null;selectedParts=null;bitmap=null;image.Source=null;text.Clear();list.ItemsSource=null;};
     }
     private bool Confirm(string message)=>MessageBox.Show(this,message,Title,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
     private void Schedule(){if(closed)return;listWork?.Cancel();debounce.Stop();debounce.Start();}
@@ -119,6 +123,7 @@ internal sealed class HistoryWindow : Window
         string label=monitorStatus() switch{"on"=>T("Запись включена","Recording on"),"starting"=>T("Запуск","Starting"),
             "stopping"=>T("Остановка","Stopping"),"error"=>T("Ошибка записи","Recording error"),_=>T("Запись выключена","Recording off")};
         string value=label+" · "+T("Показано: ","Shown: ")+list.Items.Count+(busy?" · "+T("Обработка…","Working…"):"");
+        if(readError!=null)value+=" · "+readError;
         if(status.Text!=value)status.Text=value;
     }
     private string Kind(ClipFormats f)=>string.Join(" / ",new[]{
@@ -143,16 +148,17 @@ internal sealed class HistoryWindow : Window
             var items=entries.Select(e=>new Item(e,string.IsNullOrWhiteSpace(e.Summary)?Kind(e.Formats):e.Summary,Kind(e.Formats),
                 DateTimeOffset.FromUnixTimeMilliseconds(e.Captured).ToLocalTime().ToString("g"),e.Source,(e.Pinned?"📌 ":"")+(e.Favorite?"★":""))).ToArray();
             applying=true;list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(i=>i.Entry.Key==old);applying=false;
-            selectedKey=(list.SelectedItem as Item)?.Entry.Key;UpdateButtons();UpdateStatus();
+            selectedKey=(list.SelectedItem as Item)?.Entry.Key;readError=null;UpdateButtons();UpdateStatus();
             if(selectedKey!=old||selectedParts==null)await LoadPreview();
+            else if(list.SelectedItem is Item item)UpdateInfo(item);
         }
         catch(OperationCanceledException){}
-        catch{if(!closed&&!cts.IsCancellationRequested){status.Text=T("Не удалось прочитать историю.","Could not read history.");lastRevision=-1;}}
+        catch{if(!closed&&!cts.IsCancellationRequested){readError=T("Не удалось прочитать историю.","Could not read history.");UpdateStatus();lastRevision=-1;}}
         finally{if(listWork==cts)listWork=null;cts.Dispose();}
     }
     private void ResetPreview()
     {
-        selectedParts=null;bitmap=null;image.Source=null;text.Clear();formats.ItemsSource=null;info.Text="";
+        renderWork?.Cancel();selectedParts=null;bitmap=null;image.Source=null;text.Clear();formats.ItemsSource=null;info.Text="";
         imageScroll.Visibility=Visibility.Collapsed;text.Visibility=Visibility.Visible;UpdateButtons();
     }
     private async Task LoadPreview()
@@ -167,7 +173,7 @@ internal sealed class HistoryWindow : Window
             if(closed||cts.IsCancellationRequested||selectedKey!=key||!previewVisible)return;
             selectedParts=parts;
             if(parts==null){info.Text=T("Запись больше недоступна.","Entry no longer available.");return;}
-            info.Text=Kind(item.Entry.Formats)+" · "+item.Time+" · "+item.Source+" · "+item.Entry.Bytes.ToString("N0")+" B";
+            UpdateInfo(item);
             formats.ItemsSource=parts.OrderBy(p=>p.Format=="unicode"?0:p.Format=="files"?1:2)
                 .Select(p=>new FormatOption(p,p.Format switch{"unicode"=>T("Текст","Text"),"files"=>T("Пути файлов","File paths"),_=>p.Format.ToUpperInvariant()})).ToArray();
             formats.SelectedIndex=0;
@@ -176,17 +182,25 @@ internal sealed class HistoryWindow : Window
         catch{if(!closed&&!cts.IsCancellationRequested)info.Text=T("Ошибка чтения записи.","Could not read entry.");}
         finally{if(previewWork==cts)previewWork=null;cts.Dispose();}
     }
+    private void UpdateInfo(Item item)
+    {
+        info.Text=Kind(item.Entry.Formats)+" · "+item.Time+" · "+item.Source+" · "+item.Entry.Bytes.ToString("N0")+" B";
+        if(bitmap!=null)info.Text+="\n"+bitmap.PixelWidth+" × "+bitmap.PixelHeight+" px";
+    }
     private async Task RenderSelected()
     {
+        renderWork?.Cancel();
         bitmap=null;image.Source=null;text.Clear();imageScroll.Visibility=Visibility.Collapsed;text.Visibility=Visibility.Visible;UpdateButtons();
         if(closed||!previewVisible||formats.SelectedItem is not FormatOption option)return;
+        var cts=new CancellationTokenSource();renderWork=cts;bool entered=false;
         try
         {
+            await renderGate.WaitAsync(cts.Token);entered=true;cts.Token.ThrowIfCancellationRequested();
             var part=option.Part;
             if(part.Format is "png" or "dib" or "dibv5")
             {
                 var decoded=await Task.Run(()=>ImagePreview.Decode(part));
-                if(closed||!previewVisible||!ReferenceEquals(formats.SelectedItem,option))return;
+                if(closed||cts.IsCancellationRequested||!previewVisible||!ReferenceEquals(formats.SelectedItem,option))return;
                 bitmap=decoded;image.Source=decoded;text.Visibility=Visibility.Collapsed;imageScroll.Visibility=Visibility.Visible;
                 info.Text=info.Text.Split('\n')[0]+"\n"+decoded.PixelWidth+" × "+decoded.PixelHeight+" px";
             }
@@ -197,8 +211,9 @@ internal sealed class HistoryWindow : Window
                 text.Text=value??"";
             }
         }
-        catch{if(!closed&&ReferenceEquals(formats.SelectedItem,option))text.Text=T("Предпросмотр этого формата недоступен.","Preview unavailable for this format.");}
-        finally{if(!closed)UpdateButtons();}
+        catch(OperationCanceledException){}
+        catch{if(!closed&&!cts.IsCancellationRequested&&ReferenceEquals(formats.SelectedItem,option))text.Text=T("Предпросмотр этого формата недоступен.","Preview unavailable for this format.");}
+        finally{if(entered)renderGate.Release();if(renderWork==cts)renderWork=null;cts.Dispose();if(!closed)UpdateButtons();}
     }
     private void TogglePreview()
     {
@@ -212,7 +227,7 @@ internal sealed class HistoryWindow : Window
     private async Task Mutate(Action<HistoryStore> action)
     {
         if(busy||closed)return;busy=true;listWork?.Cancel();UpdateButtons();
-        try{await Task.Run(()=>{if(!File.Exists(Db))return;using var store=new HistoryStore(directory);action(store);});}
+        try{await Task.Run(()=>mutateHistory(action));}
         catch{if(!closed)MessageBox.Show(this,T("Не удалось изменить историю.","Could not change history."),Title);}
         finally{busy=false;if(!closed){await LoadList();UpdateButtons();}}
     }
@@ -225,12 +240,12 @@ internal sealed class HistoryWindow : Window
         favorite.Content=item?.Entry.Favorite==true?T("Из избранного","Unfavorite"):T("В избранное","Favorite");
         saveImage.IsEnabled=!busy&&previewVisible&&bitmap!=null;
     }
-    private void ExportImage()
+    private async void ExportImage()
     {
         var value=bitmap;if(value==null)return;
         var dialog=new SaveFileDialog{Filter="PNG (*.png)|*.png",DefaultExt=".png",AddExtension=true,OverwritePrompt=true,FileName="clipboard.png"};
         if(dialog.ShowDialog(this)!=true)return;
-        try{var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(value));using var stream=File.Create(dialog.FileName);encoder.Save(stream);}
-        catch{MessageBox.Show(this,T("Не удалось сохранить изображение.","Could not save image."),Title);}
+        try{string path=dialog.FileName;await Task.Run(()=>{var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(value));using var stream=File.Create(path);encoder.Save(stream);});}
+        catch{if(!closed)MessageBox.Show(this,T("Не удалось сохранить изображение.","Could not save image."),Title);}
     }
 }

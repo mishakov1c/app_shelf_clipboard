@@ -120,7 +120,8 @@ internal sealed class HistoryStore : IDisposable
             token.ThrowIfCancellationRequested();
             if(row.Source.Contains(query,StringComparison.OrdinalIgnoreCase)||row.Summary.Contains(query,StringComparison.OrdinalIgnoreCase))
                 matched.Add(row);
-            else if(Read(row.Key) is { } parts&&HistoryContent.Matches(parts,query,token))matched.Add(row);
+            else if((row.Formats&(ClipFormats.Text|ClipFormats.Html|ClipFormats.Rtf|ClipFormats.Files))!=0 &&
+                Read(row.Key) is { } parts&&HistoryContent.Matches(parts,query,token))matched.Add(row);
         }
         return matched;
     }

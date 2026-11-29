@@ -14,6 +14,8 @@ internal sealed class PluginSession(Application app)
     private ClipboardMonitor? monitor;
     private string? dataDirectory;
     private bool backgroundStarted;
+    private string exclusionText="";
+    private DispatcherTimer? retention;
     private bool english;
     private Window? history, settings;
     private string T(string ru, string en) => english ? en : ru;
@@ -66,7 +68,13 @@ internal sealed class PluginSession(Application app)
                 }
                 if (method == "startBackground" && !backgroundStarted)
                 {
-                    await app.Dispatcher.InvokeAsync(() => monitor = new ClipboardMonitor(dataDirectory!));
+                    await app.Dispatcher.InvokeAsync(() => {
+                        monitor=new ClipboardMonitor(dataDirectory!);
+                        _=monitor.InitializeAsync();
+                        retention=new DispatcherTimer{Interval=TimeSpan.FromHours(1)};
+                        retention.Tick+=async (_,_)=>{if(monitor?.Ready==true&&monitor.Status is "off" or "error")await monitor.MaintainAsync();};
+                        retention.Start();
+                    });
                     backgroundStarted = true;
                     await Protocol.WriteAsync(output, new { apiVersion = 1, id, ok = true }).ConfigureAwait(false);
                     continue;
@@ -94,7 +102,7 @@ internal sealed class PluginSession(Application app)
         {
             // Malformed or interrupted IPC ends this session, without writing request details to logs.
         }
-        finally { _ = app.Dispatcher.BeginInvoke(new Action(() => { monitor?.Dispose(); app.Shutdown(); })); }
+        finally { _ = app.Dispatcher.BeginInvoke(new Action(() => { retention?.Stop(); monitor?.Dispose(); app.Shutdown(); })); }
     }
 
     private void Show(bool isHistory)
@@ -109,13 +117,13 @@ internal sealed class PluginSession(Application app)
         if (isHistory)
         {
             if(dataDirectory==null)return;
-            var manager=new HistoryWindow(dataDirectory,english,()=>monitor?.Status??"off",()=>monitor?.Revision??0,()=>monitor?.Count??0);
+            var manager=new HistoryWindow(dataDirectory,english,()=>monitor?.Status??"off",()=>monitor?.Revision??0,()=>monitor?.Count??0,action=>{if(monitor==null)throw new InvalidOperationException();monitor.Mutate(action);});
             history=manager;manager.Closed+=(_,_)=>history=null;manager.Show();manager.Activate();return;
         }
         var window = new Window
         {
-            Title = isHistory ? T("AppShelf — Буфер обмена", "AppShelf — Clipboard") : T("ClipboardPlugin — Настройки", "ClipboardPlugin — Settings"),
-            Width = isHistory ? 680 : 540, Height = isHistory ? 460 : 440,
+            Title = T("ClipboardPlugin — Настройки", "ClipboardPlugin — Settings"),
+            Width = 540, Height = 440,
             MinWidth = 350, MinHeight = 200, Background = new SolidColorBrush(Color.FromRgb(17, 24, 39)),
             Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI"), WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
@@ -131,7 +139,8 @@ internal sealed class PluginSession(Application app)
         if (!isHistory)
         {
             panel.Children.Add(new TextBlock { Text = T("Дополнительные исключения EXE (через ;)", "Additional EXE exclusions (separate with ;)") });
-            exclusions = new TextBox { Margin = new Thickness(0, 6, 0, 12), MaxLength = 2048 };
+            exclusions = new TextBox { Margin = new Thickness(0, 6, 0, 12), MaxLength = 2048, Text=exclusionText };
+            exclusions.TextChanged+=(_,_)=>exclusionText=exclusions.Text;
             panel.Children.Add(exclusions);
             toggle = new Button { Width = 230, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,0,0,12) };
             toggle.Click += (_, _) =>
@@ -150,12 +159,6 @@ internal sealed class PluginSession(Application app)
             };
             panel.Children.Add(toggle);
         }
-        else panel.Children.Add(new TextBlock
-        {
-            Text=T("Для тестовой записи откройте настройки плагина. Просмотр содержимого появится на следующем этапе.",
-                "Open plugin settings to enable test recording. History content browsing is planned for the next stage."),
-            Margin=new Thickness(0,0,0,12),TextWrapping=TextWrapping.Wrap
-        });
         string? lastState=null;
         long lastCount=-1;
         bool lastAvailable=false;
@@ -163,18 +166,18 @@ internal sealed class PluginSession(Application app)
         {
             string state=monitor?.Status ?? "off";
             long count=monitor?.Count??0;
-            bool available=monitor!=null;
+            bool available=monitor?.Ready==true;
             if(state==lastState&&count==lastCount&&available==lastAvailable)return;
             lastState=state;lastCount=count;lastAvailable=available;
             string label=state switch {
                 "on"=>T("Запись включена","Recording on"),"starting"=>T("Запуск","Starting"),
                 "stopping"=>T("Остановка","Stopping"),"error"=>T("Ошибка: запись остановлена","Error: recording stopped"),
                 _=>T("Запись выключена","Recording off") };
-            status.Text=label+" · "+T("Записей: ","Entries: ")+count;
+            status.Text=available?label+" · "+T("Записей: ","Entries: ")+count:T("Загрузка истории…","Loading history…");
             if(toggle!=null && exclusions!=null)
             {
                 toggle.Content=state is "on" or "starting" ? T("Остановить запись","Stop recording") : T("Включить тестовую запись","Enable test recording");
-                toggle.IsEnabled=monitor!=null && state!="stopping";
+                toggle.IsEnabled=available && state!="stopping";
                 exclusions.IsEnabled=state is "off" or "error";
             }
         }

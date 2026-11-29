@@ -363,8 +363,9 @@ internal static class CaptureTests
         await Click("Stop recording");await WaitUi("Recording off · Entries: "+n);
         await Write((13,U("stopped synthetic")));await NoNew(n,"stopped recording");
         await SetExclusion(Process.GetCurrentProcess().ProcessName+".exe");
+        await Click("Close");await Rpc("settings");await WaitUi("Recording off · Entries: "+n);
         await Click("Enable test recording");await WaitUi("Recording on · Entries: "+n);
-        await Write((13,U("excluded application")));await NoNew(n,"EXE exclusion");
+        await Write((13,U("excluded application")));await NoNew(n,"EXE exclusion survives settings close and reopen");
         await Click("Stop recording");await WaitUi("Recording off · Entries: "+n);
         await SetExclusion("");
         await Click("Enable test recording");await WaitUi("Recording on · Entries: "+n);
@@ -372,7 +373,7 @@ internal static class CaptureTests
         rows=await WaitRows(++n,"capture with settings closed");Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("settings closed"));
         await Rpc("ping");await StopChild();
         await Write((13,U("after shutdown")));await NoNewWithoutChild(n,"capture stopped on process shutdown");
-        await StartChild();await WaitUi("Recording off · Entries: 0");
+        await StartChild();await WaitUi("Recording off · Entries: "+n);
         await Write((13,U("restart off")));await NoNew(n,"restart requires consent; database persisted");
         await Click("Enable test recording");await WaitUi("Recording on · Entries: "+n);
         await Write((13,U("restart on")));rows=await WaitRows(++n,"restart resumes capture");Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("restart on"));
@@ -585,6 +586,7 @@ internal static class CaptureTests
         await ConfirmAction("HistoryClearAll",false);await Shown(1);Check(Rows().Single().Id==pinned.Id,"cancel clear all");
         await ConfirmAction("HistoryClearAll",true);await WaitRemoval(new[]{pinned},Array.Empty<Row>(),"clear all");await Shown(0);
         Log("clear all including pinned via UI","PASS");
+        await WaitUi("Recording on · Entries: 0");Log("settings count reflects manager deletion","PASS");
     }
     private static async Task Sample(string label)
     {
