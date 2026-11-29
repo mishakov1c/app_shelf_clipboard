@@ -185,6 +185,21 @@ internal static class CaptureTests
         },label);
         return rows;
     }
+    private static async Task WaitRemoval(IEnumerable<Row> before,IEnumerable<Row> remaining,string label)
+    {
+        var original=before.Select(r=>r.Id).ToHashSet();
+        var expected=remaining.Select(r=>r.Id).ToHashSet();
+        await Until(()=>{
+            List<Row> rows;
+            try{rows=Rows();}catch(SqliteException e)when(e.SqliteErrorCode is 5 or 6){return false;}
+            var actual=rows.Select(r=>r.Id).ToHashSet();
+            // A deletion runs asynchronously after dialog confirmation. The old count is
+            // legitimate until the transaction commits; never accept unrelated removal/addition.
+            if(!actual.IsSubsetOf(original)||!expected.IsSubsetOf(actual))
+                throw new InvalidOperationException(label+" unexpected change to surviving entries");
+            return actual.SetEquals(expected);
+        },label);
+    }
     private static async Task NoNew(int n,string label)
     {
         await Task.Delay(850);Check(Rows().Count==n,label);
@@ -555,15 +570,20 @@ internal static class CaptureTests
         await WaitCondition(()=>((ValuePattern)ManagerControl("HistoryPreviewText")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value=="restart on","screenshot selected preview");
         await Screenshot();
         await Search("PNG preview synthetic");await Shown(1);await SelectRow("PNG preview synthetic");
+        var beforeDelete=Rows();
+        var deleted=beforeDelete.Single(r=>r.Parts.TryGetValue("unicode",out var value)&&Encoding.Unicode.GetString(value)=="PNG preview synthetic");
         await ConfirmAction("HistoryDelete",false);await Shown(1);
-        Check(Rows().Count==n,"cancel single delete");
-        await ConfirmAction("HistoryDelete",true);await WaitRows(--n,"delete selected");await Shown(0);
+        Check(Rows().Select(r=>r.Id).SequenceEqual(beforeDelete.Select(r=>r.Id)),"cancel single delete");
+        await ConfirmAction("HistoryDelete",true);
+        await WaitRemoval(beforeDelete,beforeDelete.Where(r=>r.Id!=deleted.Id),"delete selected");n--;await Shown(0);
         Log("delete selected via UI","PASS");
         await Search("");await Shown(n);
-        await ConfirmAction("HistoryClear",true);await WaitRows(1,"clear unpinned");await Shown(1);
+        var beforeClear=Rows();
+        var pinned=beforeClear.Single(r=>r.Parts.TryGetValue("unicode",out var value)&&Encoding.Unicode.GetString(value)=="restart on");
+        await ConfirmAction("HistoryClear",true);await WaitRemoval(beforeClear,new[]{pinned},"clear unpinned");await Shown(1);
         Check(Rows().Single().Parts.TryGetValue("unicode",out var kept)&&Encoding.Unicode.GetString(kept)=="restart on","clear preserves pinned item");
-        await ConfirmAction("HistoryClearAll",false);await Shown(1);Check(Rows().Count==1,"cancel clear all");
-        await ConfirmAction("HistoryClearAll",true);await WaitRows(0,"clear all");await Shown(0);
+        await ConfirmAction("HistoryClearAll",false);await Shown(1);Check(Rows().Single().Id==pinned.Id,"cancel clear all");
+        await ConfirmAction("HistoryClearAll",true);await WaitRemoval(new[]{pinned},Array.Empty<Row>(),"clear all");await Shown(0);
         Log("clear all including pinned via UI","PASS");
     }
     private static async Task Sample(string label)
