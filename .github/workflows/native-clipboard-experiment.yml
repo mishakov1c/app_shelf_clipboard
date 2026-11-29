@@ -17,6 +17,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Validate benchmark PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'experiments/native-clipboard/Measure.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | Out-String | Write-Host; throw 'Benchmark syntax errors' }
       - name: Build Rust Win32 probe
         shell: pwsh
         run: |
@@ -31,9 +38,9 @@ jobs:
           dotnet publish experiments/native-clipboard/aot/Probe.csproj -c Release -r win-x64 -o "$env:RUNNER_TEMP\native-probes\aot"
           if ($LASTEXITCODE -ne 0) { throw 'Native AOT build failed' }
       - name: Matched native clipboard workload
-        shell: powershell
+        shell: pwsh
         run: |
-          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File experiments/native-clipboard/Measure.ps1 -Rust "$env:RUNNER_TEMP\native-probes\ClipboardRustProbe.exe" -Aot "$env:RUNNER_TEMP\native-probes\aot\ClipboardAotProbe.exe" -Report "$env:RUNNER_TEMP\native-lab-report"
+          pwsh -NoProfile -STA -ExecutionPolicy Bypass -File experiments/native-clipboard/Measure.ps1 -Rust "$env:RUNNER_TEMP\native-probes\ClipboardRustProbe.exe" -Aot "$env:RUNNER_TEMP\native-probes\aot\ClipboardAotProbe.exe" -Report "$env:RUNNER_TEMP\native-lab-report"
           if ($LASTEXITCODE -ne 0) { throw 'Native benchmark failed' }
       - name: Build actual WPF reference (0.3.0)
         id: wpf_build

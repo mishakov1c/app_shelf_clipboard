@@ -116,7 +116,7 @@ fn main(){
       "open"=>{if let Some(s)=&store{let (_,rows)=s.query("SELECT content FROM history ORDER BY id DESC LIMIT 20")?;SetWindowTextW(edit,wide(&rows).as_ptr());}ShowWindow(h,5);Ok("open".into())},
       "close"=>{ShowWindow(h,0);Ok("closed".into())},
       _ if command.starts_with("search ")=>{let q=&command[7..];if !q.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b' '){return Err("query".into());}let s=store.as_ref().ok_or("no db")?;let (n,rows)=s.query(&format!("SELECT content FROM history WHERE instr(content,'{q}')>0 ORDER BY id DESC"))?;SetWindowTextW(edit,wide(&rows).as_ptr());Ok(n.to_string())},
-      _=>Err("command".into())
+      _=>Err(format!("command len={} utf8={}",command.len(),command.as_bytes().iter().take(32).map(|b|format!("{b:02X}")).collect::<Vec<_>>().join("")))
      }
     })();
     match result{Ok(s)=>emit(&format!("OK {s}")),Err(e)=>emit(&format!("ERR {e}"))}

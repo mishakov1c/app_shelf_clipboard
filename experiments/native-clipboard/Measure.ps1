@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Rust,[Parameter(Mandatory=$true)][string]$Aot,[Parameter(Mandatory=$true)][string]$Report)
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Ephemeral GitHub-hosted Windows only.' }
+if ($PSVersionTable.PSEdition -ne 'Core') { throw 'PowerShell 7 is required for explicit process input encoding.' }
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Run in STA.' }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'
@@ -54,11 +55,10 @@ function Receive($proc) {
     return $line.Substring(3)
 }
 function WriteCommand($proc,[string]$cmd) {
-    # Bypass the StreamWriter encoding/preamble of Windows PowerShell.
+    # ProcessStartInfo selects UTF-8 without a preamble before the pipe opens.
     if($cmd -cnotmatch '\A[a-zA-Z0-9 -]+\z'){throw 'Invalid lab command'}
-    $bytes=[Text.Encoding]::ASCII.GetBytes($cmd + [char]10)
-    $proc.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
-    $proc.StandardInput.BaseStream.Flush()
+    $proc.StandardInput.WriteLine($cmd)
+    $proc.StandardInput.Flush()
 }
 function Send($proc,[string]$cmd,[string]$expected) {
     WriteCommand $proc $cmd
@@ -95,6 +95,10 @@ function RunProbe($variant,$exe) {
     $psi=New-Object Diagnostics.ProcessStartInfo
     $psi.FileName=$exe;$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
     $psi.RedirectStandardInput=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
+    $psi.StandardInputEncoding=[Text.UTF8Encoding]::new($false,$true)
+    $psi.StandardOutputEncoding=[Text.UTF8Encoding]::new($false,$true)
+    $psi.StandardErrorEncoding=[Text.UTF8Encoding]::new($false,$true)
+    if($psi.StandardInputEncoding.GetPreamble().Length -ne 0){throw 'Unexpected stdin preamble'}
     $p=$null
     try{
       $script:last=[SyntheticClipboard]::Write($hwnd,"APPSHELF-LAB-PREEXISTING")
@@ -105,7 +109,9 @@ function RunProbe($variant,$exe) {
       Record $variant 'startup to ready' $sw.ElapsedMilliseconds 'ms'
       Record $variant 'EXE size' ([Math]::Round((Get-Item $exe).Length/1MB,3)) 'MiB'
       Send $p 'ping' 'pong'
+      Send $p 'ping' 'pong'
       Send $p 'count' '0'
+      Record $variant 'protocol smoke' 1 'pass'
       if(Test-Path $env:APPSHELF_LAB_DB){throw 'Database created before opt-in'}
       Sample $p $variant 'off closed'
       Send $p 'record' 'recording'

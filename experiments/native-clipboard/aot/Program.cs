@@ -101,7 +101,7 @@ internal static class Probe
                         case "seed":if(recording)throw new Exception("stop first");store??=new Store(path);store.Seed();result="5000";break;
                         case "open":if(store!=null){var (_,rows)=store.Query("SELECT content FROM history ORDER BY id DESC LIMIT 20");SetWindowTextW(edit,rows);}ShowWindow(h,5);result="open";break;
                         case "close":ShowWindow(h,0);result="closed";break;
-                        default:if(!cmd.StartsWith("search ",StringComparison.Ordinal)||!Safe(cmd[7..])||store==null)throw new Exception("command");var (n,text)=store.Query("SELECT content FROM history WHERE instr(content,'"+cmd[7..]+"')>0 ORDER BY id DESC");SetWindowTextW(edit,text);result=n.ToString();break;
+                        default:if(!cmd.StartsWith("search ",StringComparison.Ordinal)){Emit($"ERR command len={cmd.Length} utf8={Convert.ToHexString(Encoding.UTF8.GetBytes(cmd[..Math.Min(cmd.Length,32)]))}");continue;}if(!Safe(cmd[7..])||store==null)throw new Exception("command");var (n,text)=store.Query("SELECT content FROM history WHERE instr(content,'"+cmd[7..]+"')>0 ORDER BY id DESC");SetWindowTextW(edit,text);result=n.ToString();break;
                     }
                     Emit("OK "+result);
                 }catch(Exception){Emit("ERR operation");}
