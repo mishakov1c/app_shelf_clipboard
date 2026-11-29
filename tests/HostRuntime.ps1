@@ -9,7 +9,7 @@ $temp = Join-Path $env:LOCALAPPDATA ('Temp\opencode\ClipboardHost-' + [guid]::Ne
 [void][IO.Directory]::CreateDirectory($temp)
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
-    $package = Join-Path $root 'artifacts\ClipboardPlugin-0.2.0.asplugin'
+    $package = Join-Path $root 'artifacts\ClipboardPlugin-0.3.0.asplugin'
     $harness = @'
 using System;
 using System.Diagnostics;
@@ -22,7 +22,7 @@ using AppShelf;
 
 public static class ClipboardHostTests
 {
-    const string Id = "mishakov1c.clipboard", Version = "0.2.0";
+    const string Id = "mishakov1c.clipboard", Version = "0.3.0";
     delegate bool WindowCallback(IntPtr hwnd, IntPtr state);
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr state);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -93,8 +93,8 @@ public static class ClipboardHostTests
                     commands[0].Label == (en ? "Clipboard history" : "История буфера"), "Host handshake/locale");
                 string history = en ? "AppShelf — Clipboard" : "AppShelf — Буфер обмена";
                 string settings = en ? "ClipboardPlugin — Settings" : "ClipboardPlugin — Настройки";
-                string body = en ? "Development 0.2.0. Recording requires explicit consent; history is not encrypted."
-                    : "Разработка 0.2.0. Запись только после явного включения; история не зашифрована.";
+                string body = en ? "Development 0.3.0. Recording requires explicit consent; history is not encrypted."
+                    : "Разработка 0.3.0. Запись только после явного включения; история не зашифрована.";
                 runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
                 runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
                 Wait(delegate { return Window(pid, history) != IntPtr.Zero && Window(pid, settings) != IntPtr.Zero; }, "Windows not opened");

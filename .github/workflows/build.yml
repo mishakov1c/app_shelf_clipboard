@@ -31,7 +31,7 @@ jobs:
         timeout-minutes: 2
         shell: powershell
         run: |
-          $archive = 'artifacts/ClipboardPlugin-0.2.0.asplugin'
+          $archive = 'artifacts/ClipboardPlugin-0.3.0.asplugin'
           Copy-Item $archive "$env:RUNNER_TEMP\clipboard-test.zip"
           Expand-Archive "$env:RUNNER_TEMP\clipboard-test.zip" "$env:RUNNER_TEMP\clipboard-test"
           .\tests\ProtocolSmoke.ps1 -Exe "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" -Utf8ParentInput

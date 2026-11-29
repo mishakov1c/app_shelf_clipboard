@@ -1,9 +1,9 @@
-# ClipboardPlugin — development 0.2.0
+# ClipboardPlugin — development 0.3.0
 
-Not a release. Clipboard history is implemented at the capture and storage layer. **Recording is off after every process start**; open plugin settings and enable test recording explicitly. Do not use real work/password data or a real AppShelf profile for testing. No PIN protection, encryption, history browsing, paste or hotkeys yet. No public release until the agreed privacy and PIN requirements pass regression.
+Not a release. Clipboard history has a full manager window with search, format filters, pinned/favorite records, deletion and explicit clear actions, plus a resizable/hideable preview. **Recording is off after every process start**; open plugin settings and enable test recording explicitly. Do not use real work/password data or a real AppShelf profile for testing. No PIN protection, encryption, paste or hotkeys yet. No public release until the agreed privacy and PIN requirements pass regression.
 
 - Windows 10/11 x64; .NET 8 SDK to build, .NET 8 Desktop Runtime x64 to run. Framework-dependent publish remains the default.
-- Build: `powershell -NoProfile -ExecutionPolicy Bypass -File Build.ps1`. Output `artifacts/ClipboardPlugin-0.2.0.asplugin`.
+- Build: `powershell -NoProfile -ExecutionPolicy Bypass -File Build.ps1`. Output `artifacts/ClipboardPlugin-0.3.0.asplugin`.
 - API v1: hello, ping, startBackground, invoke, settings, shutdown; background capability only initializes an inactive monitor. AppShelf locale selects RU/EN. No history sent over IPC or included in backups.
 - Storage: `history.sqlite3` in host-selected plugin data directory. Unencrypted. Unicode, HTML, RTF, raw PNG/DIB/DIBV5 and file paths stored as opaque parts, one snapshot per capture. No HTML execution, image decoding or file content reads.
 - Source is clipboard owner's process name (best effort); unknown owner and known password managers skipped, custom EXE exclusions apply to owner and foreground process. Windows exclusion markers and common ignore markers checked before payload reads; malformed flags are skipped conservatively. These rules are not a guarantee that all secrets can be detected.
@@ -19,10 +19,14 @@ dotnet run --project tests/HistoryTests/HistoryTests.csproj -c Release
 powershell -NoProfile -STA -File tests\HostRuntime.ps1 -HostSourceDirectory <AppShelf-source>
 ```
 
-CI runs synthetic storage tests and the real pinned host installer/lifecycle tests with capture disabled. It does not manipulate the Windows clipboard. Native format reading, exclusion markers in actual clipboard data, busy/retry, delayed rendering, disk quota, stop and restart require a separate isolated Windows interactive acceptance (disposable VM/session; synthetic data only).
+CI runs synthetic storage/migration tests, pinned host lifecycle tests and an active clipboard/manager integration suite on ephemeral GitHub-hosted Windows runners. The desktop suite refuses to run on a normal workstation. The 0.2.0 capture suite passed 36 checks in two independent runs; raw DIB was not independently exercised because Windows synthesized DIBV5. Real disk exhaustion and active capture in the complete host UI remain unverified.
 
 [AppShelf API](https://github.com/mishakov1c/app_shelf/blob/main/docs/plugin-architecture.md) · [ROADMAP](https://github.com/mishakov1c/app_shelf/blob/main/ROADMAP.md)
 
 ## License
 
 GPL-3.0-only. See [LICENSE](LICENSE). Added Microsoft.Data.Sqlite 8.0.28 and its transitive SQLite native dependencies; their own licenses apply. Review redistribution notices and dependency security before a public release. [Previous scaffold verification](docs/VERIFICATION.md).
+
+## Manager preview and schema
+
+Schema v2 migrates v1 transactionally, preserving digests, original payloads and pinned state. Favorite is a separate flag; it does not override retention. Summary metadata is bounded. Search examines text, file paths and raw HTML/RTF without executing or loading external resources. Preview is format-selectable: plain selectable text, raw HTML/RTF source, file paths and PNG/common uncompressed 24/32-bit DIB images (16 million pixel ceiling). Unsupported image layouts remain stored; preview can be unavailable. Explicit PNG export is available. Clear unpinned preserves pinned items; clear all requires confirmation. Groups, formatted HTML/RTF rendering, compact access, persistent window geometry and hotkeys are deferred. No automatic clipboard paste is performed.

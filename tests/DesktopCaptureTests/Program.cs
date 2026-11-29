@@ -74,7 +74,8 @@ internal static class CaptureTests
     private static async Task Rpc(string method,object? ignored=null)
     {
         var request=new Dictionary<string,object?>{{"apiVersion",1},{"id",++requestId},{"method",method}};
-        if(method=="hello"){request["pluginId"]="mishakov1c.clipboard";request["pluginVersion"]="0.2.0";request["locale"]="en-US";request["dataDirectory"]=data;}
+        if(method=="invoke")request["commandId"]="open";
+        if(method=="hello"){request["pluginId"]="mishakov1c.clipboard";request["pluginVersion"]="0.3.0";request["locale"]="en-US";request["dataDirectory"]=data;}
         byte[] json=JsonSerializer.SerializeToUtf8Bytes(request), header=BitConverter.GetBytes(json.Length);
         var input=child!.StandardInput.BaseStream;
         await input.WriteAsync(header);await input.WriteAsync(json);await input.FlushAsync();
@@ -357,9 +358,67 @@ internal static class CaptureTests
         await Write((13,U("restart off")));await NoNew(n,"restart requires consent; database persisted");
         await Click("Enable test recording");await WaitUi("Recording on · Entries: "+n);
         await Write((13,U("restart on")));rows=await WaitRows(++n,"restart resumes capture");Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("restart on"));
+        await TestManager();
         child!.Refresh();var cpu=child.TotalProcessorTime;var sw=Stopwatch.StartNew();await Task.Delay(5000);child.Refresh();
         Log("active idle resources","INFO",$"working set MiB={child.WorkingSet64/1048576.0:F1}; one-core CPU={(child.TotalProcessorTime-cpu).TotalMilliseconds/sw.Elapsed.TotalMilliseconds*100:F2}% over {sw.Elapsed.TotalSeconds:F1}s");
         await StopChild();Check(Rows().Count==n,"final database consistency");
+    }
+    private static AutomationElement? ManagerControl(string id)
+    {
+        var root=AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(
+            new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),
+            new PropertyCondition(AutomationElement.NameProperty,"AppShelf — Clipboard")));
+        return root?.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.AutomationIdProperty,id));
+    }
+    private static async Task<AutomationElement> ManagerWait(string id)
+    {
+        var sw=Stopwatch.StartNew();
+        while(sw.ElapsedMilliseconds<8000)
+        {
+            var el=await Task.Run(()=>ManagerControl(id));if(el!=null)return el;
+            await Task.Delay(100);
+        }
+        throw new InvalidOperationException("Manager control missing: "+id);
+    }
+    private static async Task TestManager()
+    {
+        await Rpc("invoke");
+        await ManagerWait("HistoryList");
+        var search=await ManagerWait("HistorySearch");
+        await Task.Run(()=>((ValuePattern)search.GetCurrentPattern(ValuePattern.Pattern)).SetValue("restart on"));
+        AutomationElement? item=null;
+        var sw=Stopwatch.StartNew();
+        while(sw.ElapsedMilliseconds<8000)
+        {
+            item=await Task.Run(()=>{
+                var list=ManagerControl("HistoryList");
+                var items=list?.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem));
+                return items?.Count==1?items[0]:null;
+            });
+            if(item!=null)break;await Task.Delay(100);
+        }
+        if(item==null)throw new InvalidOperationException("Search did not narrow list to one item");
+        await Task.Run(()=>((SelectionItemPattern)item.GetCurrentPattern(SelectionItemPattern.Pattern)).Select());
+        var preview=await ManagerWait("HistoryPreviewText");
+        bool got=false;sw.Restart();
+        while(sw.ElapsedMilliseconds<8000)
+        {
+            got=await Task.Run(()=>((ValuePattern)preview.GetCurrentPattern(ValuePattern.Pattern)).Current.Value=="restart on");
+            if(got)break;await Task.Delay(100);
+        }
+        Check(got,"history search and full text preview");
+        var pin=await ManagerWait("HistoryPin");await Task.Run(()=>((InvokePattern)pin.GetCurrentPattern(InvokePattern.Pattern)).Invoke());
+        var fav=await ManagerWait("HistoryFavorite");
+        sw.Restart();while(sw.ElapsedMilliseconds<8000&&!await Task.Run(()=>fav.Current.IsEnabled))await Task.Delay(100);
+        await Task.Run(()=>((InvokePattern)fav.GetCurrentPattern(InvokePattern.Pattern)).Invoke());
+        var path=Db;
+        await Until(()=>{
+            using var db=new SqliteConnection("Data Source="+path+";Mode=ReadOnly;Pooling=False");
+            db.Open();using var cmd=db.CreateCommand();
+            cmd.CommandText="SELECT COUNT(*) FROM history WHERE pinned=1 AND favorite=1 AND summary='restart on'";
+            return Convert.ToInt64(cmd.ExecuteScalar())==1;
+        },"pin and favorite persisted");
+        Log("history pin and favorite UI","PASS");
     }
     private static async Task NoNewWithoutChild(int count,string label){await Task.Delay(850);Check(Rows().Count==count,label);}
     [DllImport("user32.dll")]static extern bool OpenClipboard(IntPtr h);

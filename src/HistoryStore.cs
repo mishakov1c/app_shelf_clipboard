@@ -45,6 +45,11 @@ internal sealed class HistoryStore : IDisposable
     }
     private void Upgrade()
     {
+        using (var current=db.CreateCommand())
+        {
+            current.CommandText="PRAGMA user_version";
+            if(Convert.ToInt64(current.ExecuteScalar())==2)return;
+        }
         // The schema transition and metadata backfill are atomic. Concurrent readers/writers
         // either see the old schema or the completed version, never a partial migration.
         using var tx = db.BeginTransaction();
@@ -94,24 +99,30 @@ internal sealed class HistoryStore : IDisposable
     internal IReadOnlyList<HistoryEntry> List(string query, ClipFormats filter, bool favorites, bool pinned, CancellationToken token)
     {
         var result=new List<HistoryEntry>();
-        using var cmd=db.CreateCommand();
-        // Only read large BLOBs for a nonempty search, and one at a time.
-        cmd.CommandText="SELECT hex(digest),source,captured,bytes,pinned,favorite,summary,formats"+
-            (query.Length>0?",payload":"")+" FROM history WHERE ($filter=0 OR (formats & $filter)<>0)"+
-            " AND ($favorites=0 OR favorite=1) AND ($pinned=0 OR pinned=1) ORDER BY pinned DESC,captured DESC,id DESC";
-        cmd.Parameters.AddWithValue("$filter",(int)filter);cmd.Parameters.AddWithValue("$favorites",favorites?1:0);cmd.Parameters.AddWithValue("$pinned",pinned?1:0);
-        using var reader=cmd.ExecuteReader();
-        while(reader.Read())
+        using(var cmd=db.CreateCommand())
+        {
+            cmd.CommandText="SELECT hex(digest),source,captured,bytes,pinned,favorite,summary,formats FROM history WHERE ($filter=0 OR (formats & $filter)<>0)"+
+                " AND ($favorites=0 OR favorite=1) AND ($pinned=0 OR pinned=1) ORDER BY pinned DESC,captured DESC,id DESC";
+            cmd.Parameters.AddWithValue("$filter",(int)filter);cmd.Parameters.AddWithValue("$favorites",favorites?1:0);cmd.Parameters.AddWithValue("$pinned",pinned?1:0);
+            using var reader=cmd.ExecuteReader();
+            while(reader.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                result.Add(new HistoryEntry(reader.GetString(0),reader.GetString(1),reader.GetInt64(2),reader.GetInt64(3),
+                    reader.GetInt64(4)!=0,reader.GetInt64(5)!=0,reader.GetString(6),(ClipFormats)reader.GetInt64(7)));
+            }
+        }
+        if(query.Length==0)return result;
+        // Release the SQLite reader between large payload reads so monitoring is not blocked by a long search.
+        var matched=new List<HistoryEntry>();
+        foreach(var row in result)
         {
             token.ThrowIfCancellationRequested();
-            var row=new HistoryEntry(reader.GetString(0),reader.GetString(1),reader.GetInt64(2),reader.GetInt64(3),
-                reader.GetInt64(4)!=0,reader.GetInt64(5)!=0,reader.GetString(6),(ClipFormats)reader.GetInt64(7));
-            if(query.Length>0&&!row.Source.Contains(query,StringComparison.OrdinalIgnoreCase)&&
-                !row.Summary.Contains(query,StringComparison.OrdinalIgnoreCase)&&
-                !HistoryContent.Matches(HistoryContent.Decode((byte[])reader[8]),query,token))continue;
-            result.Add(row);
+            if(row.Source.Contains(query,StringComparison.OrdinalIgnoreCase)||row.Summary.Contains(query,StringComparison.OrdinalIgnoreCase))
+                matched.Add(row);
+            else if(Read(row.Key) is { } parts&&HistoryContent.Matches(parts,query,token))matched.Add(row);
         }
-        return result;
+        return matched;
     }
     internal IReadOnlyList<ClipPart>? Read(string key)
     {

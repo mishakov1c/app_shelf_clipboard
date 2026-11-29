@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/HistoryStore.cs" Link="HistoryStore.cs" />
+    <Compile Include="../../src/HistoryContent.cs" Link="HistoryContent.cs" />
     <Compile Include="../../src/NativeClipboard.cs" Link="NativeClipboard.cs" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.28" />
   </ItemGroup>
