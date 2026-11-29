@@ -1,0 +1,43 @@
+name: Build development scaffold
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Checkout pinned AppShelf API v1
+        uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/app_shelf
+          ref: ea7bd499a08ca3f9cfebed2c66d7d5c27c9c00d5
+          path: host
+          persist-credentials: false
+      - name: Build package
+        shell: powershell
+        run: .\Build.ps1
+      - name: Protocol smoke test (no clipboard capture)
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          $archive = 'artifacts/ClipboardPlugin-0.1.0.asplugin'
+          Copy-Item $archive "$env:RUNNER_TEMP\clipboard-test.zip"
+          Expand-Archive "$env:RUNNER_TEMP\clipboard-test.zip" "$env:RUNNER_TEMP\clipboard-test"
+          .\tests\ProtocolSmoke.ps1 -Exe "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" -Utf8ParentInput
+      - name: Isolated installation, windows, RU/EN and host lifecycle
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests\HostRuntime.ps1 -HostSourceDirectory host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clipboard-development-package
+          path: artifacts/*.asplugin
+          if-no-files-found: error

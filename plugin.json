@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "mishakov1c.clipboard",
+  "name": "ClipboardPlugin",
+  "version": "0.1.0",
+  "entryPoint": "bin/ClipboardPlugin.exe",
+  "description": "Local clipboard history manager (development scaffold; capture not implemented).",
+  "publisher": "mishakov1c",
+  "capabilities": ["command", "window", "settings"],
+  "update": {"provider": "github", "repository": "mishakov1c/app_shelf_clipboard"}
+}
