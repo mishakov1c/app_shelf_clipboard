@@ -1,0 +1,378 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Data.Sqlite;
+
+internal static class CaptureTests
+{
+    private static string root="",exe="",data="";
+    private static Window writer=null!;
+    private static HwndSource writerSource=null!;
+    private static IntPtr hwnd;
+    private static Process? child;
+    private static long requestId;
+    private static uint sequence;
+    private static byte[]? delayed;
+    private static int rendered;
+    private static int passed,blocked;
+    private static int exit=1;
+    private static readonly List<object> report=new();
+    private sealed record Row(long Id,string Source,long Time,Dictionary<string,byte[]> Parts);
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+           Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+           Environment.GetEnvironmentVariable("RUNNER_OS")!="Windows" || args.Length!=2)
+        {Console.Error.WriteLine("Restricted to ephemeral GitHub-hosted Windows runners.");return 2;}
+        exe=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);
+        Directory.CreateDirectory(root);
+        data=Path.Combine(root,"profile-"+Guid.NewGuid().ToString("N"));
+        var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        app.Startup+=async (_,_)=>{
+            try{await Run();exit=0;}
+            catch(Exception e){Log("suite","FAIL",e.Message);exit=1;}
+            finally
+            {
+                try{await StopChild();}catch{exit=1;}
+                CleanupClipboard();writer?.Close();
+                try{if(Directory.Exists(data))Directory.Delete(data,true);}catch{exit=1;}
+                File.WriteAllText(Path.Combine(root,"capture-report.json"),JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));
+                Console.WriteLine($"SUMMARY {passed} PASS, {blocked} BLOCKED; exit {exit}");
+                app.Shutdown();
+            }
+        };
+        app.Run();return exit;
+    }
+    private static void Log(string name,string result,string detail="")
+    {
+        if(result=="PASS")passed++;if(result=="BLOCKED")blocked++;
+        report.Add(new{name,result,detail});Console.WriteLine($"{result} {name}: {detail}");
+    }
+    private static void Check(bool value,string name)
+    {if(!value)throw new InvalidOperationException(name);Log(name,"PASS");}
+    private static async Task Until(Func<bool> predicate,string name,int ms=8000)
+    {
+        var sw=Stopwatch.StartNew();
+        while(sw.ElapsedMilliseconds<ms){if(predicate())return;await Task.Delay(50);}
+        throw new InvalidOperationException("Timeout: "+name);
+    }
+    private static async Task<byte[]> ReadExact(Stream s,int length)
+    {
+        byte[] b=new byte[length];using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await s.ReadExactlyAsync(b,timeout.Token);return b;
+    }
+    private static async Task Rpc(string method,object? ignored=null)
+    {
+        var request=new Dictionary<string,object?>{{"apiVersion",1},{"id",++requestId},{"method",method}};
+        if(method=="hello"){request["pluginId"]="mishakov1c.clipboard";request["pluginVersion"]="0.2.0";request["locale"]="en-US";request["dataDirectory"]=data;}
+        byte[] json=JsonSerializer.SerializeToUtf8Bytes(request), header=BitConverter.GetBytes(json.Length);
+        var input=child!.StandardInput.BaseStream;
+        await input.WriteAsync(header);await input.WriteAsync(json);await input.FlushAsync();
+        int n=BinaryPrimitives.ReadInt32LittleEndian(await ReadExact(child.StandardOutput.BaseStream,4));
+        if(n<1||n>65536)throw new InvalidOperationException("Invalid IPC frame");
+        using var response=JsonDocument.Parse(await ReadExact(child.StandardOutput.BaseStream,n));
+        var r=response.RootElement;
+        if(r.GetProperty("id").GetInt64()!=requestId||!r.GetProperty("ok").GetBoolean())throw new InvalidOperationException("IPC "+method+" failed");
+    }
+    private static async Task StartChild()
+    {
+        requestId=0;
+        child=Process.Start(new ProcessStartInfo(exe){
+            UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
+            StandardInputEncoding=new UTF8Encoding(false),CreateNoWindow=true})??throw new InvalidOperationException("Plugin launch failed");
+        _=child.StandardError.ReadToEndAsync(); // do not disclose stderr or payloads
+        await Rpc("hello");await Rpc("startBackground");await Rpc("settings");
+    }
+    private static async Task StopChild()
+    {
+        if(child==null)return;
+        var p=child;
+        try
+        {
+            if(!p.HasExited)
+            {
+                try{await Rpc("shutdown");}catch{p.Kill(true);throw;}
+                await Until(()=>p.HasExited,"plugin shutdown",5000);
+                if(p.ExitCode!=0)throw new InvalidOperationException("Unclean shutdown");
+            }
+        }
+        finally{if(!p.HasExited)p.Kill(true);p.Dispose();child=null;}
+    }
+    private static AutomationElement? Find(string name)
+    {
+        var root=AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(
+            new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),
+            new PropertyCondition(AutomationElement.NameProperty,"ClipboardPlugin — Settings")));
+        return root?.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,name));
+    }
+    private static async Task<bool> Has(string name)=>await Task.Run(()=>Find(name)!=null);
+    private static async Task Click(string name)
+    {
+        await Task.Run(()=>{
+            var element=Find(name)??throw new InvalidOperationException("Missing UI: "+name);
+            ((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        });
+    }
+    private static async Task SetExclusion(string name)
+    {
+        await Task.Run(()=>{
+            var root=AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(
+                new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),
+                new PropertyCondition(AutomationElement.NameProperty,"ClipboardPlugin — Settings")));
+            var edit=root?.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit))
+                ??throw new InvalidOperationException("Exclusion input not found");
+            ((ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern)).SetValue(name);
+        });
+    }
+    private static async Task WaitUi(string name)
+    {
+        var sw=Stopwatch.StartNew();
+        while(sw.ElapsedMilliseconds<8000){if(await Has(name))return;await Task.Delay(100);}
+        throw new InvalidOperationException("UI state missing: "+name);
+    }
+    private static async Task FocusWriter()
+    {
+        writer.Activate();SetForegroundWindow(hwnd);
+        await Until(()=>GetForegroundWindow()==hwnd,"test writer foreground",2000);
+    }
+    private static string Db=>Path.Combine(data,"history.sqlite3");
+    private static List<Row> Rows()
+    {
+        var rows=new List<Row>();
+        if(!File.Exists(Db))return rows;
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Db,Mode=SqliteOpenMode.ReadOnly,Pooling=false,DefaultTimeout=1}.ToString());
+        db.Open();using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT id,source,captured,payload,digest,bytes FROM history ORDER BY id";
+        using var r=cmd.ExecuteReader();
+        while(r.Read())
+        {
+            var payload=(byte[])r[3];var digest=(byte[])r[4];
+            if(r.GetInt64(5)!=payload.Length||!System.Security.Cryptography.SHA256.HashData(payload).SequenceEqual(digest))
+                throw new InvalidOperationException("Stored digest or length mismatch");
+            using var stream=new MemoryStream(payload);using var reader=new BinaryReader(stream,Encoding.UTF8);
+            int n=reader.ReadInt32();if(n<1||n>8)throw new InvalidOperationException("Invalid part count");
+            var parts=new Dictionary<string,byte[]>();
+            for(int i=0;i<n;i++){
+                string f=reader.ReadString();int length=reader.ReadInt32();
+                if(length<1||length>stream.Length-stream.Position)throw new InvalidOperationException("Invalid part length");
+                parts.Add(f,reader.ReadBytes(length));
+            }
+            if(stream.Position!=stream.Length)throw new InvalidOperationException("Trailing payload");
+            rows.Add(new Row(r.GetInt64(0),r.GetString(1),r.GetInt64(2),parts));
+        }
+        return rows;
+    }
+    private static async Task<List<Row>> WaitRows(int count,string label)
+    {
+        List<Row> rows=[];
+        await Until(()=>{
+            try{rows=Rows();}catch(SqliteException e)when(e.SqliteErrorCode is 5 or 6){return false;}
+            if(rows.Count>count)throw new InvalidOperationException(label+" unexpected extra history entries");
+            return rows.Count==count;
+        },label);
+        return rows;
+    }
+    private static async Task NoNew(int n,string label)
+    {
+        await Task.Delay(850);Check(Rows().Count==n,label);
+        await Rpc("ping");
+    }
+    private static byte[] U(string value)=>Encoding.Unicode.GetBytes(value+"\0");
+    private static byte[] Z(string value)=>Encoding.UTF8.GetBytes(value+"\0");
+    private static uint F(string name)
+    {uint id=RegisterClipboardFormat(name);if(id==0)throw new InvalidOperationException("Format registration failed");return id;}
+    private static void Put(uint format,byte[] bytes)
+    {
+        IntPtr h=GlobalAlloc(2,(UIntPtr)bytes.Length);if(h==IntPtr.Zero)throw new InvalidOperationException("GlobalAlloc");
+        bool transferred=false;
+        try
+        {
+            IntPtr p=GlobalLock(h);if(p==IntPtr.Zero)throw new InvalidOperationException("GlobalLock");
+            try{Marshal.Copy(bytes,0,p,bytes.Length);}finally{GlobalUnlock(h);}
+            if(SetClipboardData(format,h)==IntPtr.Zero)throw new InvalidOperationException("SetClipboardData");
+            transferred=true;
+        }
+        finally{if(!transferred)GlobalFree(h);}
+    }
+    private static async Task Write(params (uint format,byte[] bytes)[] parts)
+    {
+        await FocusWriter();
+        bool opened=false;
+        for(int i=0;i<20&&!opened;i++){opened=OpenClipboard(hwnd);if(!opened)await Task.Delay(30);}
+        if(!opened)throw new InvalidOperationException("Clipboard busy for writer");
+        try
+        {
+            if(!EmptyClipboard())throw new InvalidOperationException("EmptyClipboard");
+            foreach(var (format,bytes) in parts)Put(format,bytes);
+        }
+        finally{CloseClipboard();}
+        sequence=GetClipboardSequenceNumber();
+        if(GetClipboardOwner()!=hwnd)throw new InvalidOperationException("Synthetic clipboard ownership lost");
+    }
+    private static void CleanupClipboard()
+    {
+        if(sequence!=0&&OpenClipboard(hwnd)){
+            try{if(GetClipboardOwner()==hwnd)EmptyClipboard();}
+            finally{CloseClipboard();}
+        }
+    }
+    private static byte[] Html()
+    {
+        const string begin="<html><body><!--StartFragment-->",end="<!--EndFragment--></body></html>",fragment="<b>Clipboard test</b>";
+        string format="Version:0.9\r\nStartHTML:{0:D10}\r\nEndHTML:{1:D10}\r\nStartFragment:{2:D10}\r\nEndFragment:{3:D10}\r\n";
+        int h=string.Format(format,0,0,0,0).Length;
+        return Z(string.Format(format,h,h+begin.Length+fragment.Length+end.Length,h+begin.Length,h+begin.Length+fragment.Length)+begin+fragment+end);
+    }
+    private static byte[] Png()
+    {
+        var bitmap=BitmapSource.Create(2,2,96,96,PixelFormats.Bgra32,null,new byte[]{0,0,255,255,0,255,0,255,255,0,0,255,255,255,255,255},8);
+        var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bitmap));
+        using var ms=new MemoryStream();enc.Save(ms);return ms.ToArray();
+    }
+    private static byte[] Dib(bool v5)
+    {
+        int header=v5?124:40;byte[] b=new byte[header+4];
+        void I(int o,int x)=>BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(o,4),x);
+        I(0,header);I(4,1);I(8,1);b[12]=1;b[14]=(byte)(v5?32:24);I(20,4);
+        if(v5){I(56,0x73524742);}
+        b[header]=31;b[header+1]=61;b[header+2]=91;b[header+3]=255;
+        return b;
+    }
+    private static byte[] Drop(string[] paths)
+    {
+        byte[] names=Encoding.Unicode.GetBytes(string.Join("\0",paths)+"\0\0");
+        byte[] b=new byte[20+names.Length];b[0]=20;b[16]=1;names.CopyTo(b,20);return b;
+    }
+    private static void Part(Row row,string name,byte[] expected,bool trailing=false)
+    {
+        bool ok=row.Parts.TryGetValue(name,out var actual)&&
+            (trailing?actual.Length>=expected.Length&&actual.AsSpan(0,expected.Length).SequenceEqual(expected):actual.SequenceEqual(expected));
+        Check(ok,"payload "+name);
+    }
+    private static async Task Run()
+    {
+        writer=new Window{Title="Clipboard synthetic writer",Width=420,Height=180,
+            Content=new TextBlock{Text="Synthetic clipboard acceptance — no user data",Margin=new Thickness(20)},
+            WindowStartupLocation=WindowStartupLocation.CenterScreen,Topmost=true};
+        writer.Show();hwnd=new WindowInteropHelper(writer).Handle;
+        writerSource=HwndSource.FromHwnd(hwnd)!;
+        writerSource.AddHook((IntPtr h,int m,IntPtr w,IntPtr l,ref bool handled)=>{
+            if(m==0x0305&&w.ToInt32()==13&&delayed!=null){Put(13,delayed);rendered++;handled=true;}
+            return IntPtr.Zero;
+        });
+        await StartChild();await WaitUi("Recording off · Entries: 0");
+        await Write((13,U("PREEXISTING-TEST")));
+        Check(!File.Exists(Db),"capture disabled before opt-in");
+        await Click("Enable test recording");await WaitUi("Recording on · Entries: 0");
+        await NoNew(0,"no retroactive capture");
+        int n=0;string text="Русский English 🧪\r\nline two";
+        await Write((13,U(text)));var rows=await WaitRows(++n,"unicode capture");
+        Part(rows[^1],"unicode",Encoding.Unicode.GetBytes(text));
+        Check(rows[^1].Source.Equals(Process.GetCurrentProcess().ProcessName+".exe",StringComparison.OrdinalIgnoreCase),"owner process name");
+        long id=rows[^1].Id,time=rows[^1].Time;
+        await Task.Delay(100);await Write((13,U(text)));
+        await Until(()=>Rows().Any(x=>x.Id==id&&x.Time>time),"duplicate timestamp");
+        Check(Rows().Count==n,"duplicate does not create new entry");
+        var html=Html();var rtf=Z(@"{\rtf1\ansi synthetic}");
+        await Write((13,U("rich synthetic")),(F("HTML Format"),html),(F("Rich Text Format"),rtf));
+        rows=await WaitRows(++n,"multi-format capture");Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("rich synthetic"));
+        Part(rows[^1],"html",html[..^1]);Part(rows[^1],"rtf",rtf[..^1]);
+        Check(rows[^1].Parts.Count==3,"three formats in one record");
+        var png=Png();await Write((F("PNG"),png));rows=await WaitRows(++n,"PNG capture");Part(rows[^1],"png",png,true);
+        foreach(bool v5 in new[]{false,true})
+        {
+            byte[] dib=Dib(v5);await Write((v5?17u:8u,dib));
+            rows=await WaitRows(++n,v5?"DIBV5 capture":"DIB capture");var row=rows[^1];
+            string kind=v5?"dibv5":"dib";
+            if(row.Parts.ContainsKey(kind))Part(row,kind,dib,true);
+            else if(!v5&&row.Parts.TryGetValue("dibv5",out var converted)&&converted.Length>=124)
+                Log("raw DIB branch","BLOCKED","Windows synthesized preferred DIBV5; image captured");
+            else throw new InvalidOperationException("DIB representation missing");
+        }
+        string[] paths=[Path.Combine(root,"synthetic-a.txt"),Path.Combine(root,"synthetic-folder")];
+        await Write((15,Drop(paths)));rows=await WaitRows(++n,"file drop capture");
+        Check(rows[^1].Parts.TryGetValue("files",out var files)&&JsonSerializer.Deserialize<string[]>(files)!.SequenceEqual(paths),"only file paths stored");
+        foreach(string marker in new[]{"ExcludeClipboardContentFromMonitorProcessing","Clipboard Viewer Ignore","ClipboardViewerIgnore","KeePassClipboard"})
+        {await Write((13,U("ignored "+marker)),(F(marker),new byte[]{1}));await NoNew(n,"ignore "+marker);}
+        foreach(string marker in new[]{"CanIncludeInClipboardHistory","CanUploadToCloudClipboard"})
+        {
+            await Write((13,U("ignored "+marker)),(F(marker),BitConverter.GetBytes(0u)));await NoNew(n,"zero "+marker);
+            await Write((13,U("malformed "+marker)),(F(marker),new byte[]{1,2,3,4,5,6,7,8}));await NoNew(n,"malformed "+marker);
+        }
+        await Write((13,U("allowed flags")),(F("CanIncludeInClipboardHistory"),BitConverter.GetBytes(1u)),(F("CanUploadToCloudClipboard"),BitConverter.GetBytes(1u)));
+        rows=await WaitRows(++n,"positive privacy flags");Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("allowed flags"));
+        await Write((13,U(new string('x',11*1024*1024))));await NoNew(n,"oversized text rejected");
+        // Hold the clipboard across the first listener retry, while the writer's dispatcher continues pumping.
+        await Write((13,U("busy synthetic")));
+        if(!OpenClipboard(hwnd))throw new InvalidOperationException("Cannot hold synthetic clipboard");
+        try{await Task.Delay(220);}finally{CloseClipboard();}
+        rows=await WaitRows(++n,"busy clipboard retry");Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("busy synthetic"));
+        // Rapid writes may coalesce by design. Every resulting record must contain one complete generated event.
+        int before=n;
+        for(int i=0;i<10;i++)await Write((13,U("burst-"+i)),(F("Rich Text Format"),Z("rtf-"+i)));
+        await Task.Delay(1200);rows=Rows();n=rows.Count;
+        Check(n>before&&n<=before+10,"burst bounded capture");
+        foreach(var row in rows.Skip(before)){
+            string u=Encoding.Unicode.GetString(row.Parts["unicode"]);string r=Encoding.UTF8.GetString(row.Parts["rtf"]);
+            if(!u.StartsWith("burst-")||r!="rtf-"+u[6..])throw new InvalidOperationException("Mixed burst formats");
+        }
+        Log("burst consistency","PASS");
+        // A delayed renderer can change the sequence; skip is allowed, mixed or corrupt payload is not.
+        await FocusWriter();if(!OpenClipboard(hwnd))throw new InvalidOperationException("Delayed open failed");
+        delayed=U("delayed synthetic");
+        try{if(!EmptyClipboard())throw new InvalidOperationException("Delayed empty failed");SetClipboardData(13,IntPtr.Zero);}
+        finally{CloseClipboard();}
+        sequence=GetClipboardSequenceNumber();
+        await Task.Delay(1000);rows=Rows();
+        Check(rendered>0,"actual WM_RENDERFORMAT callback");
+        Check(rows.Count==n||rows.Count==n+1,"delayed rendering bounded");
+        if(rows.Count>n){n=rows.Count;Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("delayed synthetic"));}
+        else Log("delayed snapshot","INFO","Skipped on sequence change, permitted by documented policy");
+        delayed=null;
+        await Write((13,U("after delayed")));rows=await WaitRows(++n,"monitor recovers after delayed rendering");
+        Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("after delayed"));
+        await Click("Stop recording");await WaitUi("Recording off · Entries: "+n);
+        await Write((13,U("stopped synthetic")));await NoNew(n,"stopped recording");
+        await SetExclusion(Process.GetCurrentProcess().ProcessName+".exe");
+        await Click("Enable test recording");await WaitUi("Recording on · Entries: "+n);
+        await Write((13,U("excluded application")));await NoNew(n,"EXE exclusion");
+        await Click("Stop recording");await WaitUi("Recording off · Entries: "+n);
+        await SetExclusion("");
+        await Click("Enable test recording");await WaitUi("Recording on · Entries: "+n);
+        await Click("Close");await Write((13,U("settings closed")));
+        rows=await WaitRows(++n,"capture with settings closed");Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("settings closed"));
+        await Rpc("ping");await StopChild();
+        await Write((13,U("after shutdown")));await NoNewWithoutChild(n,"capture stopped on process shutdown");
+        await StartChild();await WaitUi("Recording off · Entries: 0");
+        await Write((13,U("restart off")));await NoNew(n,"restart requires consent; database persisted");
+        await Click("Enable test recording");await WaitUi("Recording on · Entries: "+n);
+        await Write((13,U("restart on")));rows=await WaitRows(++n,"restart resumes capture");Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("restart on"));
+        child!.Refresh();var cpu=child.TotalProcessorTime;var sw=Stopwatch.StartNew();await Task.Delay(5000);child.Refresh();
+        Log("active idle resources","INFO",$"working set MiB={child.WorkingSet64/1048576.0:F1}; one-core CPU={(child.TotalProcessorTime-cpu).TotalMilliseconds/sw.Elapsed.TotalMilliseconds*100:F2}% over {sw.Elapsed.TotalSeconds:F1}s");
+        await StopChild();Check(Rows().Count==n,"final database consistency");
+    }
+    private static async Task NoNewWithoutChild(int count,string label){await Task.Delay(850);Check(Rows().Count==count,label);}
+    [DllImport("user32.dll")]static extern bool OpenClipboard(IntPtr h);
+    [DllImport("user32.dll")]static extern bool CloseClipboard();
+    [DllImport("user32.dll")]static extern bool EmptyClipboard();
+    [DllImport("user32.dll")]static extern IntPtr GetClipboardOwner();
+    [DllImport("user32.dll")]static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")]static extern IntPtr SetClipboardData(uint f,IntPtr h);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern uint RegisterClipboardFormat(string f);
+    [DllImport("kernel32.dll")]static extern IntPtr GlobalAlloc(uint f,UIntPtr n);
+    [DllImport("kernel32.dll")]static extern IntPtr GlobalFree(IntPtr h);
+    [DllImport("kernel32.dll")]static extern IntPtr GlobalLock(IntPtr h);
+    [DllImport("kernel32.dll")]static extern bool GlobalUnlock(IntPtr h);
+    [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+}

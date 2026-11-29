@@ -46,18 +46,19 @@ foreach ($locale in @('ru-RU','en-US')) {
     try {
         $stderr = $p.StandardError.ReadToEndAsync()
         $data = Join-Path ([IO.Path]::GetTempPath()) ('ClipboardPlugin-test-' + [Guid]::NewGuid().ToString('N'))
-        $hello = Request $p @{apiVersion=1;id=1;method='hello';pluginId='mishakov1c.clipboard';pluginVersion='0.1.0';locale=$locale;dataDirectory=$data}
-        if (-not $hello.ok -or $hello.pluginId -ne 'mishakov1c.clipboard' -or $hello.pluginVersion -ne '0.1.0' -or $hello.commands[0].id -ne 'open') { throw 'Hello failed' }
+        $hello = Request $p @{apiVersion=1;id=1;method='hello';pluginId='mishakov1c.clipboard';pluginVersion='0.2.0';locale=$locale;dataDirectory=$data}
+        if (-not $hello.ok -or $hello.pluginId -ne 'mishakov1c.clipboard' -or $hello.pluginVersion -ne '0.2.0' -or $hello.commands[0].id -ne 'open') { throw 'Hello failed' }
         if ($locale -eq 'en-US' -and $hello.commands[0].label -ne 'Clipboard history') { throw 'English locale missing' }
         $russianLabel = -join ([char[]]@(0x418,0x441,0x442,0x43e,0x440,0x438,0x44f,0x20,0x431,0x443,0x444,0x435,0x440,0x430))
         if ($locale -eq 'ru-RU' -and $hello.commands[0].label -ne $russianLabel) { throw 'Russian locale missing' }
         if (-not (Request $p @{apiVersion=1;id=2;method='ping'}).ok) { throw 'Ping failed' }
-        if ((Request $p @{apiVersion=1;id=3;method='startBackground'}).ok) { throw 'Unexpected background support' }
-        if (-not (Request $p @{apiVersion=1;id=4;method='shutdown'}).ok) { throw 'Shutdown failed' }
+        if (-not (Request $p @{apiVersion=1;id=3;method='startBackground'}).ok) { throw 'Background lifecycle failed' }
+        if ((Request $p @{apiVersion=1;id=4;method='startBackground'}).ok) { throw 'Duplicate background start accepted' }
+        if (-not (Request $p @{apiVersion=1;id=5;method='shutdown'}).ok) { throw 'Shutdown failed' }
         if (-not $p.WaitForExit(5000)) { throw 'Plugin failed to exit' }
         if ($p.ExitCode -ne 0) { throw 'Plugin shutdown was not clean' }
-        if (Test-Path $data) { throw 'Scaffold unexpectedly wrote data' }
-        Write-Host "PASS $locale handshake, ping, unavailable background, shutdown"
+        if (Test-Path $data) { throw 'Background unexpectedly wrote data' }
+        Write-Host "PASS $locale handshake, ping, background lifecycle (capture off), shutdown"
     } finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }; $p.Dispose() }
 }
 

@@ -3,13 +3,17 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace ClipboardPlugin;
 
 internal sealed class PluginSession(Application app)
 {
     private const string PluginId = "mishakov1c.clipboard";
-    private const string Version = "0.1.0";
+    private const string Version = "0.2.0";
+    private ClipboardMonitor? monitor;
+    private string? dataDirectory;
+    private bool backgroundStarted;
     private bool english;
     private Window? history, settings;
     private string T(string ru, string en) => english ? en : ru;
@@ -42,6 +46,7 @@ internal sealed class PluginSession(Application app)
                     string? path = request.GetProperty("dataDirectory").GetString();
                     if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
                         throw new InvalidDataException("Invalid data directory.");
+                    dataDirectory = path;
                     english = request.GetProperty("locale").GetString()?.StartsWith("en", StringComparison.OrdinalIgnoreCase) == true;
                     await Protocol.WriteAsync(output, new { apiVersion = 1, id, ok = true,
                         pluginId = PluginId, pluginVersion = Version,
@@ -56,6 +61,13 @@ internal sealed class PluginSession(Application app)
                 }
                 if (method == "ping")
                 {
+                    await Protocol.WriteAsync(output, new { apiVersion = 1, id, ok = true }).ConfigureAwait(false);
+                    continue;
+                }
+                if (method == "startBackground" && !backgroundStarted)
+                {
+                    await app.Dispatcher.InvokeAsync(() => monitor = new ClipboardMonitor(dataDirectory!));
+                    backgroundStarted = true;
                     await Protocol.WriteAsync(output, new { apiVersion = 1, id, ok = true }).ConfigureAwait(false);
                     continue;
                 }
@@ -82,7 +94,7 @@ internal sealed class PluginSession(Application app)
         {
             // Malformed or interrupted IPC ends this session, without writing request details to logs.
         }
-        finally { app.Dispatcher.BeginInvoke(new Action(() => app.Shutdown())); }
+        finally { _ = app.Dispatcher.BeginInvoke(new Action(() => { monitor?.Dispose(); app.Shutdown(); })); }
     }
 
     private void Show(bool isHistory)
@@ -97,15 +109,66 @@ internal sealed class PluginSession(Application app)
         var window = new Window
         {
             Title = isHistory ? T("AppShelf — Буфер обмена", "AppShelf — Clipboard") : T("ClipboardPlugin — Настройки", "ClipboardPlugin — Settings"),
-            Width = isHistory ? 680 : 440, Height = isHistory ? 460 : 280,
+            Width = isHistory ? 680 : 540, Height = isHistory ? 460 : 440,
             MinWidth = 350, MinHeight = 200, Background = new SolidColorBrush(Color.FromRgb(17, 24, 39)),
             Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI"), WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(new TextBlock { Text = window.Title, FontSize = 20, TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(new TextBlock { Text = T("Каркас разработки 0.1.0. История, мониторинг и PIN-защита ещё не реализованы.",
-            "Development scaffold 0.1.0. History, clipboard capture and PIN protection are not implemented yet."),
-            Margin = new Thickness(0, 18, 0, 18), TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = T("Разработка 0.2.0. Запись только после явного включения; история не зашифрована.",
+            "Development 0.2.0. Recording requires explicit consent; history is not encrypted."),
+            Margin = new Thickness(0, 18, 0, 12), TextWrapping = TextWrapping.Wrap });
+        var status = new TextBlock { Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap };
+        panel.Children.Add(status);
+        TextBox? exclusions = null;
+        Button? toggle = null;
+        if (!isHistory)
+        {
+            panel.Children.Add(new TextBlock { Text = T("Дополнительные исключения EXE (через ;)", "Additional EXE exclusions (separate with ;)") });
+            exclusions = new TextBox { Margin = new Thickness(0, 6, 0, 12), MaxLength = 2048 };
+            panel.Children.Add(exclusions);
+            toggle = new Button { Width = 230, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,0,0,12) };
+            toggle.Click += (_, _) =>
+            {
+                if (monitor == null) return;
+                if (monitor.Status is "starting" or "on") { monitor.Stop(); return; }
+                if (monitor.Status == "stopping") return;
+                var names = exclusions.Text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (names.Any(n => n.Length > 260 || n.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !n.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)))
+                {
+                    MessageBox.Show(window,T("Укажите имена EXE без путей.","Enter EXE names without paths."),window.Title);
+                    return;
+                }
+                // No persisted consent: capture is always off at process start.
+                monitor.Start(names);
+            };
+            panel.Children.Add(toggle);
+        }
+        else panel.Children.Add(new TextBlock
+        {
+            Text=T("Для тестовой записи откройте настройки плагина. Просмотр содержимого появится на следующем этапе.",
+                "Open plugin settings to enable test recording. History content browsing is planned for the next stage."),
+            Margin=new Thickness(0,0,0,12),TextWrapping=TextWrapping.Wrap
+        });
+        void Refresh()
+        {
+            string state=monitor?.Status ?? "off";
+            string label=state switch {
+                "on"=>T("Запись включена","Recording on"),"starting"=>T("Запуск","Starting"),
+                "stopping"=>T("Остановка","Stopping"),"error"=>T("Ошибка: запись остановлена","Error: recording stopped"),
+                _=>T("Запись выключена","Recording off") };
+            status.Text=label+" · "+T("Записей: ","Entries: ")+(monitor?.Count??0);
+            if(toggle!=null && exclusions!=null)
+            {
+                toggle.Content=state is "on" or "starting" ? T("Остановить запись","Stop recording") : T("Включить тестовую запись","Enable test recording");
+                toggle.IsEnabled=monitor!=null && state!="stopping";
+                exclusions.IsEnabled=state is "off" or "error";
+            }
+        }
+        var refresh=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(300) };
+        refresh.Tick+=(_,_)=>Refresh();
+        Refresh();refresh.Start();
+        window.Closed+=(_,_)=>refresh.Stop();
         var close = new Button { Content = T("Закрыть", "Close"), Width = 110, HorizontalAlignment = HorizontalAlignment.Left };
         close.Click += (_, _) => window.Close();
         panel.Children.Add(close);
