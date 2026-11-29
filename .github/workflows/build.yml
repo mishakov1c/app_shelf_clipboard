@@ -94,3 +94,52 @@ jobs:
           name: clipboard-development-package
           path: artifacts/*.asplugin
           if-no-files-found: error
+
+  publish-release:
+    needs: windows
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release-preview: ClipboardPlugin ') }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: clipboard-development-package
+          path: release-package
+      - name: Publish explicitly approved preview
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_COMMIT: ${{ github.event.head_commit.message }}
+        run: |
+          $subject = ($env:RELEASE_COMMIT -split '\r?\n')[0].Trim()
+          $match = [regex]::Match($subject, '^release-preview: ClipboardPlugin ((?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4}))$')
+          if (-not $match.Success) { throw 'Invalid release commit subject.' }
+          $version = $match.Groups[1].Value
+          $manifest = Get-Content plugin.json -Raw | ConvertFrom-Json
+          if ($manifest.version -cne $version -or $manifest.id -cne 'mishakov1c.clipboard') { throw 'Release and manifest differ.' }
+          $asset = Join-Path 'release-package' ('ClipboardPlugin-' + $version + '.asplugin')
+          if ((Get-Item -LiteralPath $asset -ErrorAction Stop).Length -le 0) { throw 'Empty package.' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $asset).Path)
+          try {
+            $entry = $archive.GetEntry('plugin.json')
+            if ($null -eq $entry) { throw 'Manifest missing in package.' }
+            $reader = [IO.StreamReader]::new($entry.Open())
+            try { $packed = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($packed.id -cne $manifest.id -or $packed.version -cne $version -or $packed.apiVersion -ne 1 -or $packed.update.repository -cne 'mishakov1c/app_shelf_clipboard') { throw 'Packaged manifest mismatch.' }
+          } finally { $archive.Dispose() }
+          $notes = @(
+            'Development preview; not a stable release. Requires AppShelf 2.26.0 and .NET 8 Desktop Runtime x64.',
+            '',
+            'Recording is explicitly opt-in per process. History is not encrypted; PIN, quick window and paste are not available in 0.3.0. Use synthetic data only.',
+            'Schema v2 migration is transactional; downgrading to 0.2.0 requires a compatible backup.',
+            'Install or update via AppShelf plugin manager with prereleases enabled, or download the .asplugin asset.',
+            'Windows CI, capture/UI acceptance and synthetic stress tests passed. Raw DIB capture remains independently unverified.'
+          ) -join [Environment]::NewLine
+          gh release create "v$version" "$asset" --prerelease --latest=false --target "$env:GITHUB_SHA" --title "ClipboardPlugin $version (preview)" --notes "$notes"
+          if ($LASTEXITCODE -ne 0) { throw 'Preview publication failed.' }
