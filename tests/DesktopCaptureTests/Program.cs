@@ -131,11 +131,32 @@ internal static class CaptureTests
         await Task.Run(()=>{
             var root=AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(
                 new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),
-                new PropertyCondition(AutomationElement.NameProperty,"ClipboardPlugin — Settings")));
-            var edit=root?.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit))
+                new PropertyCondition(AutomationElement.NameProperty,"ClipboardPlugin — Settings")))!;
+            var edit=root.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.AutomationIdProperty,"ExclusionInput"))
                 ??throw new InvalidOperationException("Exclusion input not found");
-            ((ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern)).SetValue(name);
+            if(name.Length>0)
+            {
+                ((ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern)).SetValue(name);
+                var add=root.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"Add"))!;
+                ((InvokePattern)add.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+            }
+            else
+            {
+                var list=root.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.AutomationIdProperty,"ExclusionList"))!;
+                var row=list.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem))
+                    ??throw new InvalidOperationException("Exclusion row missing");
+                ((SelectionItemPattern)row.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+                var remove=root.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"Remove"))!;
+                ((InvokePattern)remove.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+            }
         });
+        await WaitCondition(()=>{
+            var root=AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(
+                new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),
+                new PropertyCondition(AutomationElement.NameProperty,"ClipboardPlugin — Settings")))!;
+            var list=root.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.AutomationIdProperty,"ExclusionList"))!;
+            return list.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem)).Count==(name.Length>0?1:0);
+        },"updated exclusion list");
     }
     private static async Task WaitUi(string name)
     {
@@ -570,6 +591,7 @@ internal static class CaptureTests
         await SelectRow("restart on");
         await WaitCondition(()=>((ValuePattern)ManagerControl("HistoryPreviewText")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value=="restart on","screenshot selected preview");
         await Screenshot();
+        await Screenshot(true);
         await Search("PNG preview synthetic");await Shown(1);await SelectRow("PNG preview synthetic");
         var beforeDelete=Rows();
         var deleted=beforeDelete.Single(r=>r.Parts.TryGetValue("unicode",out var value)&&Encoding.Unicode.GetString(value)=="PNG preview synthetic");
@@ -623,11 +645,11 @@ internal static class CaptureTests
         await Click("Close");await Shown(1,false);await Sample("off manager");
         await CloseManager();await StopChild();
     }
-    private static async Task Screenshot()
+    private static async Task Screenshot(bool settings=false)
     {
         writer.Hide();
         await Task.Delay(400);
-        var window=await Task.Run(()=>ManagerRoot())??throw new InvalidOperationException("Screenshot target missing");
+        var window=await Task.Run(()=>settings?AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),new PropertyCondition(AutomationElement.NameProperty,"ClipboardPlugin — Settings"))):ManagerRoot())??throw new InvalidOperationException("Screenshot target missing");
         IntPtr handle=new(window.Current.NativeWindowHandle);
         // Capture only the plugin-owned HWND, never the desktop or other windows.
         if(handle==IntPtr.Zero||GetWindowThreadProcessId(handle,out uint pid)==0||pid!=(uint)child!.Id||!GetWindowRect(handle,out Rect bounds))
@@ -646,8 +668,8 @@ internal static class CaptureTests
             var colors=new HashSet<int>();for(int i=0;i<sample.Length;i+=4)colors.Add(sample[i]|sample[i+1]<<8|sample[i+2]<<16);
             if(colors.Count<16){Log("manager screenshot","BLOCKED","Capture appears blank");return;}
             var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(source));
-            using var file=File.Create(Path.Combine(root,"history-manager.png"));enc.Save(file);
-            Log("manager screenshot","PASS",$"{w}x{h}; synthetic plugin window only");
+            using var file=File.Create(Path.Combine(root,settings?"settings-window.png":"history-manager.png"));enc.Save(file);
+            Log(settings?"settings screenshot":"manager screenshot","PASS",$"{w}x{h}; synthetic plugin window only");
         }
         finally{if(old!=IntPtr.Zero)SelectObject(dc,old);if(bmp!=IntPtr.Zero)DeleteObject(bmp);if(dc!=IntPtr.Zero)DeleteDC(dc);if(screen!=IntPtr.Zero)ReleaseDC(IntPtr.Zero,screen);writer.Show();}
     }

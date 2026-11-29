@@ -77,6 +77,7 @@ jobs:
           path: |
             ${{ runner.temp }}/clipboard-capture-report/capture-report.json
             ${{ runner.temp }}/clipboard-capture-report/history-manager.png
+            ${{ runner.temp }}/clipboard-capture-report/settings-window.png
             ${{ runner.temp }}/clipboard-benchmark-baseline/capture-report.json
             ${{ runner.temp }}/clipboard-benchmark-candidate/capture-report.json
           if-no-files-found: warn

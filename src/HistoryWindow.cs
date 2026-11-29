@@ -174,7 +174,11 @@ internal sealed class HistoryWindow : Window
                     if(part==null)return null;
                     var bitmap=ImagePreview.Decode(part);
                     double scale=Math.Min(1,80.0/Math.Max(bitmap.PixelWidth,bitmap.PixelHeight));
-                    var reduced=new TransformedBitmap(bitmap,new ScaleTransform(scale,scale));reduced.Freeze();return (BitmapSource)reduced;
+                    var reduced=new TransformedBitmap(bitmap,new ScaleTransform(scale,scale));
+                    var small=new FormatConvertedBitmap(reduced,PixelFormats.Bgra32,null,0);
+                    int stride=small.PixelWidth*4;var pixels=new byte[stride*small.PixelHeight];small.CopyPixels(pixels,stride,0);
+                    var result=BitmapSource.Create(small.PixelWidth,small.PixelHeight,96,96,PixelFormats.Bgra32,null,pixels,stride);
+                    result.Freeze();return result;
                 },cts.Token);
                 if(closed||cts.IsCancellationRequested)return;
                 if(thumbnails.Count>=64)thumbnails.Remove(thumbnails.Keys.First());
