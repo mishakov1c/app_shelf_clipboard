@@ -123,8 +123,26 @@ public static class ClipboardHostTests
             }
             // Same disposal path used by the host at shutdown.
             Exited(pid);
-            Assert(Directory.GetFiles(store.GetDataDirectory(Id), "*", SearchOption.AllDirectories).Length == 0,
-                "Background recorded without explicit consent");
+            // Closing a window now saves normal bounds; that is not recording history.
+            // Permit only the two exact root placement files and validate their entire schema.
+            string data = store.GetDataDirectory(Id);
+            string[] placementFiles = new[] { Path.Combine(data, "history.window.json"), Path.Combine(data, "settings.window.json") };
+            foreach (string file in Directory.GetFiles(data, "*", SearchOption.AllDirectories))
+                Assert(placementFiles.Contains(file, StringComparer.OrdinalIgnoreCase), "Unexpected data file without explicit consent");
+            foreach (string file in placementFiles)
+            {
+                Assert(File.Exists(file) && new FileInfo(file).Length < 4096, "Missing or oversized window placement");
+                var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(
+                    typeof(Dictionary<string, double>),
+                    new System.Runtime.Serialization.Json.DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true });
+                using (var stream = File.OpenRead(file))
+                {
+                    var bounds = (Dictionary<string, double>)serializer.ReadObject(stream);
+                    Assert(bounds.Count == 4 && new[] { "X", "Y", "Width", "Height" }.All(bounds.ContainsKey) &&
+                        bounds.Values.All(x => !double.IsNaN(x) && !double.IsInfinity(x)) &&
+                        bounds["Width"] > 0 && bounds["Height"] > 0, "Invalid placement metadata");
+                }
+            }
             store.Remove(Id);
             Assert(store.List().Count == 0, "Uninstall failed");
             Console.WriteLine("PASS " + locale + ": trust, install disabled, enable, real windows/content, restore/reopen, ping, disable, host runtime shutdown, uninstall");
