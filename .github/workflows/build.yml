@@ -47,6 +47,13 @@ jobs:
         run: |
           dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\clipboard-capture-report"
           if ($LASTEXITCODE -ne 0) { throw "Desktop capture acceptance failed" }
+      - name: Stress 5000 entries, retention, search and rapid image selection
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.unpack.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\clipboard-stress" --stress
+          if ($LASTEXITCODE -ne 0) { throw "Desktop stress acceptance failed" }
       - name: Checkout previous tested manager for matched benchmark
         id: baseline
         if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.unpack.outcome == 'success' }}
@@ -78,6 +85,7 @@ jobs:
             ${{ runner.temp }}/clipboard-capture-report/capture-report.json
             ${{ runner.temp }}/clipboard-capture-report/history-manager.png
             ${{ runner.temp }}/clipboard-capture-report/settings-window.png
+            ${{ runner.temp }}/clipboard-stress/capture-report.json
             ${{ runner.temp }}/clipboard-benchmark-baseline/capture-report.json
             ${{ runner.temp }}/clipboard-benchmark-candidate/capture-report.json
           if-no-files-found: warn

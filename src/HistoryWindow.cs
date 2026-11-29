@@ -18,7 +18,7 @@ internal sealed class HistoryWindow : Window
     private readonly Func<long> revision;
     private readonly Func<long> monitorCount;
     private readonly Action<Action<HistoryStore>> mutateHistory;
-    private readonly SemaphoreSlim renderGate=new(1,1);
+    private readonly SemaphoreSlim renderGate=new(1,1),previewReadGate=new(1,1);
     private CancellationTokenSource? renderWork;
     private string? readError;
     private readonly TextBlock empty=new(){TextWrapping=TextWrapping.Wrap,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
@@ -107,7 +107,7 @@ internal sealed class HistoryWindow : Window
         var splitter=new GridSplitter{Width=6,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,Background=Brushes.SlateGray};
         Grid.SetColumn(splitter,1);content.Children.Add(splitter);
         var details=new DockPanel{Margin=new Thickness(8,0,0,0)};Grid.SetColumn(details,2);content.Children.Add(details);
-        DockPanel.SetDock(info,Dock.Top);details.Children.Add(info);DockPanel.SetDock(formats,Dock.Top);details.Children.Add(formats);
+        Id(info,"HistoryPreviewInfo");DockPanel.SetDock(info,Dock.Top);details.Children.Add(info);DockPanel.SetDock(formats,Dock.Top);details.Children.Add(formats);
         formats.Margin=new Thickness(0,6,0,6);Id(formats,"HistoryPreviewFormat");Id(text,"HistoryPreviewText");Id(image,"HistoryPreviewImage");
         var previews=new Grid();details.Children.Add(previews);previews.Children.Add(text);imageScroll.Content=image;previews.Children.Add(imageScroll);imageScroll.Visibility=Visibility.Collapsed;
         search.MaxLength=256;search.TextChanged+=(_,_)=>Schedule();
@@ -204,8 +204,9 @@ internal sealed class HistoryWindow : Window
     private void UpdateStatus()
     {
         string state=monitorStatus();
-        recording.IsEnabled=recordingReady()&&state!="stopping";
-        recording.Content=state is "on" or "starting"?T("Остановить запись","Stop recording"):T("Включить тестовую запись","Enable test recording");
+        bool canRecord=recordingReady()&&state!="stopping";if(recording.IsEnabled!=canRecord)recording.IsEnabled=canRecord;
+        string recordingLabel=state is "on" or "starting"?T("Остановить запись","Stop recording"):T("Включить тестовую запись","Enable test recording");
+        if(!Equals(recording.Content,recordingLabel))recording.Content=recordingLabel;
         string label=state switch{"on"=>T("Запись включена","Recording on"),"starting"=>T("Запуск","Starting"),
             "stopping"=>T("Остановка","Stopping"),"error"=>T("Ошибка записи","Recording error"),_=>T("Запись выключена","Recording off")};
         string value=label+" · "+T("Показано: ","Shown: ")+list.Items.Count+(busy?" · "+T("Обработка…","Working…"):"");
@@ -239,6 +240,7 @@ internal sealed class HistoryWindow : Window
             selectedKey=(list.SelectedItem as Item)?.Entry.Key;readError=null;UpdateButtons();UpdateStatus();
             if(selectedKey!=old||selectedParts==null)await LoadPreview();
             else if(list.SelectedItem is Item item)UpdateInfo(item);
+            historyMenu.IsEnabled=!busy&&monitorCount()>0;
         }
         catch(OperationCanceledException){}
         catch{if(!closed&&!cts.IsCancellationRequested){readError=T("Не удалось прочитать историю.","Could not read history.");UpdateStatus();lastRevision=-1;}}
@@ -253,9 +255,10 @@ internal sealed class HistoryWindow : Window
     {
         previewWork?.Cancel();ResetPreview();
         if(closed||!previewVisible||list.SelectedItem is not Item item)return;
-        var cts=new CancellationTokenSource();previewWork=cts;
+        var cts=new CancellationTokenSource();previewWork=cts;bool entered=false;
         try
         {
+            await previewReadGate.WaitAsync(cts.Token);entered=true;cts.Token.ThrowIfCancellationRequested();
             string key=item.Entry.Key;
             var parts=await Task.Run(()=>{if(!File.Exists(Db))return null;using var store=new HistoryStore(directory);return store.Read(key);},cts.Token);
             if(closed||cts.IsCancellationRequested||selectedKey!=key||!previewVisible)return;
@@ -268,7 +271,7 @@ internal sealed class HistoryWindow : Window
         }
         catch(OperationCanceledException){}
         catch{if(!closed&&!cts.IsCancellationRequested)info.Text=T("Ошибка чтения записи.","Could not read entry.");}
-        finally{if(previewWork==cts)previewWork=null;cts.Dispose();}
+        finally{if(entered)previewReadGate.Release();if(previewWork==cts)previewWork=null;cts.Dispose();}
     }
     private void UpdateInfo(Item item)
     {

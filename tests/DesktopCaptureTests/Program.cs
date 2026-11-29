@@ -25,7 +25,7 @@ internal static class CaptureTests
     private static int rendered;
     private static int passed,blocked;
     private static int exit=1;
-    private static bool benchmark;
+    private static bool benchmark,stress;
     private static readonly List<object> report=new();
     private sealed record Row(long Id,string Source,long Time,Dictionary<string,byte[]> Parts);
     [STAThread]
@@ -33,9 +33,9 @@ internal static class CaptureTests
     {
         if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
-           Environment.GetEnvironmentVariable("RUNNER_OS")!="Windows" || (args.Length!=2 && !(args.Length==3&&args[2]=="--benchmark")))
+           Environment.GetEnvironmentVariable("RUNNER_OS")!="Windows" || (args.Length!=2 && !(args.Length==3&&(args[2]=="--benchmark"||args[2]=="--stress"))))
         {Console.Error.WriteLine("Restricted to ephemeral GitHub-hosted Windows runners.");return 2;}
-        benchmark=args.Length==3;
+        benchmark=args.Length==3&&args[2]=="--benchmark";stress=args.Length==3&&args[2]=="--stress";
         exe=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);
         Directory.CreateDirectory(root);
         data=Path.Combine(root,"profile-"+Guid.NewGuid().ToString("N"));
@@ -310,6 +310,7 @@ internal static class CaptureTests
             return IntPtr.Zero;
         });
         if(benchmark){await Benchmark();return;}
+        if(stress){await Stress();return;}
         await StartChild();await WaitUi("Recording off · Entries: 0");
         await Write((13,U("PREEXISTING-TEST")));
         Check(!File.Exists(Db),"capture disabled before opt-in");
@@ -637,6 +638,102 @@ internal static class CaptureTests
     {
         await Task.Run(()=>((WindowPattern)ManagerRoot()!.GetCurrentPattern(WindowPattern.Pattern)).Close());
         await WaitCondition(()=>ManagerRoot()==null,"manager closed");
+    }
+    private static void SeedStress()
+    {
+        // Generate a bounded, deterministic database while the plugin is not running.
+        // 5000 retained records + one expired unpinned row; one of the retained rows is expired but pinned.
+        Directory.CreateDirectory(data);
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Db,Pooling=false}.ToString());
+        db.Open();using(var schema=db.CreateCommand()){
+            schema.CommandText="""
+                PRAGMA page_size=4096;
+                CREATE TABLE history(id INTEGER PRIMARY KEY,digest BLOB NOT NULL UNIQUE,source TEXT NOT NULL,
+                  captured INTEGER NOT NULL,payload BLOB NOT NULL,bytes INTEGER NOT NULL,
+                  pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+                  favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)),
+                  summary TEXT NOT NULL DEFAULT '',formats INTEGER NOT NULL DEFAULT 0);
+                CREATE INDEX history_age ON history(pinned,captured,id);
+                PRAGMA user_version=2;
+                """;
+            schema.ExecuteNonQuery();
+        }
+        using var tx=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=tx;
+        cmd.CommandText="INSERT INTO history(digest,source,captured,payload,bytes,pinned,summary,formats) VALUES($hash,$source,$time,$payload,$bytes,$pin,$summary,$formats)";
+        foreach(var name in new[]{"$hash","$source","$time","$payload","$bytes","$pin","$summary","$formats"})cmd.Parameters.Add(new SqliteParameter(name,DBNull.Value));
+        long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),expired=DateTimeOffset.UtcNow.AddDays(-31).ToUnixTimeMilliseconds();
+        void Add(string format,byte[] body,string summary,string source,long time,int flags,bool pin=false)
+        {
+            using var memory=new MemoryStream();
+            using(var binary=new BinaryWriter(memory,Encoding.UTF8,true)){binary.Write(1);binary.Write(format);binary.Write(body.Length);binary.Write(body);}
+            byte[] payload=memory.ToArray();cmd.Parameters["$hash"].Value=System.Security.Cryptography.SHA256.HashData(payload);
+            cmd.Parameters["$source"].Value=source;cmd.Parameters["$time"].Value=time;
+            cmd.Parameters["$payload"].Value=payload;cmd.Parameters["$bytes"].Value=payload.Length;
+            cmd.Parameters["$pin"].Value=pin?1:0;cmd.Parameters["$summary"].Value=summary;cmd.Parameters["$formats"].Value=flags;
+            cmd.ExecuteNonQuery();
+        }
+        for(int i=0;i<4990;i++)
+        {
+            string value=$"stress text {i:D4} "+new string('a',1800)+(i==2345?" УНИКАЛЬНЫЙ-МАРКЕР":"");
+            Add("unicode",Encoding.Unicode.GetBytes(value),value[..512],"stress-text.exe",i==0?expired:now-20000+i,1,i==0);
+        }
+        for(int i=0;i<10;i++)
+        {
+            int width=640+i*32,height=480;var pixels=new byte[width*height*4];
+            for(int j=0;j<pixels.Length;j+=4){pixels[j]=(byte)(i*19);pixels[j+1]=(byte)(j/4%width);pixels[j+2]=(byte)(j/4/width);pixels[j+3]=255;}
+            var bmp=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);
+            var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
+            using var stream=new MemoryStream();png.Save(stream);
+            Add("png",stream.ToArray(),"",$"stress-image-{i:D2}.exe",now-100+i,8);
+        }
+        Add("unicode",Encoding.Unicode.GetBytes("expired unpinned"),"expired unpinned","expired.exe",expired,1);
+        tx.Commit();
+    }
+    private static long CountStress(string? source=null)
+    {
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Db,Mode=SqliteOpenMode.ReadOnly,Pooling=false,DefaultTimeout=2}.ToString());
+        db.Open();using var cmd=db.CreateCommand();
+        cmd.CommandText=source==null?"SELECT COUNT(*) FROM history":"SELECT COUNT(*) FROM history WHERE source=$source";
+        if(source!=null)cmd.Parameters.AddWithValue("$source",source);
+        return Convert.ToInt64(cmd.ExecuteScalar());
+    }
+    private static async Task Stress()
+    {
+        SeedStress();await StartChild();await WaitUi("Recording off · Entries: 5000");
+        Check(CountStress()==5000&&CountStress("expired.exe")==0,"retention on initialization while recording off");
+        await Rpc("invoke");await ManagerWait("HistoryList");await Shown(5000,false);
+        var sw=Stopwatch.StartNew();
+        await Search("уникальный-маркер");await Shown(1,false);await SelectRow("stress text 2345 "+new string('a',495));
+        // Search matched beyond the summary; verify the actual full text, not the summary.
+        await WaitCondition(()=>((ValuePattern)ManagerControl("HistoryPreviewText")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.EndsWith("УНИКАЛЬНЫЙ-МАРКЕР",StringComparison.Ordinal),"full text at 5000 entries");
+        Log("full text search at 5000 entries","PASS",$"{sw.ElapsedMilliseconds} ms including UI automation");
+        sw.Restart();await Search("never-present-stress-token");await Shown(0,false);
+        Log("nonmatching search at 5000 entries","PASS",$"{sw.ElapsedMilliseconds} ms including UI automation");
+        await Search("stress text");await Search("never-present-stress-token");await Search("stress-image-09.exe");await Shown(1,false);
+        Check(CountStress()==5000,"rapid search changes do not mutate history");
+        await Search("");await Filter("Images");await Shown(10,false);
+        await SelectRow("stress-image-09.exe");
+        await WaitCondition(()=>ManagerControl("HistoryPreviewInfo")?.Current.Name.Contains("928 × 480 px",StringComparison.Ordinal)==true,"initial image dimensions");
+        child!.Refresh();long before=child.PrivateMemorySize64,peak=before;
+        sw.Restart();
+        for(int i=0;i<30;i++)
+        {
+            await SelectRow($"stress-image-{9-i%4:D2}.exe");
+            child.Refresh();peak=Math.Max(peak,child.PrivateMemorySize64);
+        }
+        await SelectRow("stress-image-06.exe");
+        await WaitCondition(()=>ManagerControl("HistoryPreviewInfo")?.Current.Name.Contains("832 × 480 px",StringComparison.Ordinal)==true&&
+            ManagerControl("HistorySaveImage")?.Current.IsEnabled==true,"latest selected image after rapid switching");
+        await Rpc("ping");
+        child.Refresh();peak=Math.Max(peak,child.PrivateMemorySize64);
+        Log("rapid image selection","PASS",$"30 switches in {sw.ElapsedMilliseconds} ms; private MiB start={before/1048576.0:F1}, sampled peak={peak/1048576.0:F1}");
+        await Task.Delay(2500);child.Refresh();
+        Log("stress post-switch resources","INFO",$"private MiB={child.PrivateMemorySize64/1048576.0:F1}; WS MiB={child.WorkingSet64/1048576.0:F1}");
+        await Filter("All types");await Search("");await Shown(5000,false);
+        await Toggle("HistoryPinned");await Shown(1,false);
+        Check(CountStress()==5000,"expired pinned record remains available");
+        await CloseManager();await StopChild();
+        Check(CountStress()==5000,"stress history preserved on shutdown");
     }
     private static async Task Benchmark()
     {
