@@ -63,7 +63,7 @@ internal sealed class HistoryWindow : Window
         Id(filter,"HistoryTypeFilter");filter.SelectedIndex=0;filter.Margin=new Thickness(8,0,0,0);filters.Children.Add(filter);
         onlyFavorite.Content=T("Избранное","Favorites");onlyPinned.Content=T("Закреплённые","Pinned");
         foreach(var c in new[]{onlyFavorite,onlyPinned}){c.Foreground=Brushes.White;c.Margin=new Thickness(10,4,0,0);filters.Children.Add(c);}
-        Id(onlyFavorite,"HistoryFavorites");Id(onlyPinned,"HistoryPinned");
+        Id(onlyFavorite,"HistoryFavorites");Id(onlyPinned,"HistoryPinned");Id(togglePreview,"HistoryTogglePreview");Id(status,"HistoryStatus");
         togglePreview.Content=T("Скрыть просмотр","Hide preview");togglePreview.Click+=(_,_)=>TogglePreview();
         filters.Children.Add(togglePreview);togglePreview.Margin=new Thickness(8,0,0,0);
         var bottom=new WrapPanel{Margin=new Thickness(0,8,0,0)};DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);
@@ -78,7 +78,7 @@ internal sealed class HistoryWindow : Window
         clearAll.Click+=async (_,_)=>{if(Confirm(T("Удалить всю историю, включая закреплённые записи?","Delete all history, including pinned entries?")))await Mutate(s=>s.Clear(true));};
         saveImage.Click+=(_,_)=>ExportImage();
         var close=new Button{Content=T("Закрыть","Close"),Padding=new Thickness(10,4,10,4),Margin=new Thickness(0,0,0,4)};
-        close.Click+=(_,_)=>Close();bottom.Children.Add(close);
+        Id(close,"HistoryClose");close.Click+=(_,_)=>Close();bottom.Children.Add(close);
         DockPanel.SetDock(status,Dock.Bottom);root.Children.Add(status);
         content.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.4,GridUnitType.Star),MinWidth=260});
         content.ColumnDefinitions.Add(dividerColumn);content.ColumnDefinitions.Add(detailsColumn);root.Children.Add(content);
@@ -116,7 +116,8 @@ internal sealed class HistoryWindow : Window
     {
         string label=monitorStatus() switch{"on"=>T("Запись включена","Recording on"),"starting"=>T("Запуск","Starting"),
             "stopping"=>T("Остановка","Stopping"),"error"=>T("Ошибка записи","Recording error"),_=>T("Запись выключена","Recording off")};
-        status.Text=label+" · "+T("Показано: ","Shown: ")+list.Items.Count+(busy?" · "+T("Обработка…","Working…"):"");
+        string value=label+" · "+T("Показано: ","Shown: ")+list.Items.Count+(busy?" · "+T("Обработка…","Working…"):"");
+        if(status.Text!=value)status.Text=value;
     }
     private string Kind(ClipFormats f)=>string.Join(" / ",new[]{
         (ClipFormats.Text,T("Текст","Text")),(ClipFormats.Html,"HTML"),(ClipFormats.Rtf,"RTF"),
@@ -144,7 +145,7 @@ internal sealed class HistoryWindow : Window
             if(selectedKey!=old||selectedParts==null)await LoadPreview();
         }
         catch(OperationCanceledException){}
-        catch{if(!closed&&!cts.IsCancellationRequested)status.Text=T("Не удалось прочитать историю.","Could not read history.");}
+        catch{if(!closed&&!cts.IsCancellationRequested){status.Text=T("Не удалось прочитать историю.","Could not read history.");lastRevision=-1;}}
         finally{if(listWork==cts)listWork=null;cts.Dispose();}
     }
     private void ResetPreview()
@@ -211,7 +212,7 @@ internal sealed class HistoryWindow : Window
         if(busy||closed)return;busy=true;listWork?.Cancel();UpdateButtons();
         try{await Task.Run(()=>{if(!File.Exists(Db))return;using var store=new HistoryStore(directory);action(store);});}
         catch{if(!closed)MessageBox.Show(this,T("Не удалось изменить историю.","Could not change history."),Title);}
-        finally{busy=false;if(!closed){UpdateButtons();await LoadList();}}
+        finally{busy=false;if(!closed){await LoadList();UpdateButtons();}}
     }
     private void UpdateButtons()
     {

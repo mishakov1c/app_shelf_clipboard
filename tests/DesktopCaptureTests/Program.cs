@@ -25,6 +25,7 @@ internal static class CaptureTests
     private static int rendered;
     private static int passed,blocked;
     private static int exit=1;
+    private static bool benchmark;
     private static readonly List<object> report=new();
     private sealed record Row(long Id,string Source,long Time,Dictionary<string,byte[]> Parts);
     [STAThread]
@@ -32,8 +33,9 @@ internal static class CaptureTests
     {
         if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
-           Environment.GetEnvironmentVariable("RUNNER_OS")!="Windows" || args.Length!=2)
+           Environment.GetEnvironmentVariable("RUNNER_OS")!="Windows" || (args.Length!=2 && !(args.Length==3&&args[2]=="--benchmark")))
         {Console.Error.WriteLine("Restricted to ephemeral GitHub-hosted Windows runners.");return 2;}
+        benchmark=args.Length==3;
         exe=Path.GetFullPath(args[0]);root=Path.GetFullPath(args[1]);
         Directory.CreateDirectory(root);
         data=Path.Combine(root,"profile-"+Guid.NewGuid().ToString("N"));
@@ -271,6 +273,7 @@ internal static class CaptureTests
             if(m==0x0305&&w.ToInt32()==13&&delayed!=null){Put(13,delayed);rendered++;handled=true;}
             return IntPtr.Zero;
         });
+        if(benchmark){await Benchmark();return;}
         await StartChild();await WaitUi("Recording off · Entries: 0");
         await Write((13,U("PREEXISTING-TEST")));
         Check(!File.Exists(Db),"capture disabled before opt-in");
@@ -359,9 +362,8 @@ internal static class CaptureTests
         await Click("Enable test recording");await WaitUi("Recording on · Entries: "+n);
         await Write((13,U("restart on")));rows=await WaitRows(++n,"restart resumes capture");Part(rows[^1],"unicode",Encoding.Unicode.GetBytes("restart on"));
         await TestManager();
-        child!.Refresh();var cpu=child.TotalProcessorTime;var sw=Stopwatch.StartNew();await Task.Delay(5000);child.Refresh();
-        Log("active idle resources","INFO",$"working set MiB={child.WorkingSet64/1048576.0:F1}; one-core CPU={(child.TotalProcessorTime-cpu).TotalMilliseconds/sw.Elapsed.TotalMilliseconds*100:F2}% over {sw.Elapsed.TotalSeconds:F1}s");
-        await StopChild();Check(Rows().Count==n,"final database consistency");
+        await TestManagerExtended(n);
+        await StopChild();Check(Rows().Count==0,"final database consistency after explicit clear");
     }
     private static AutomationElement? ManagerControl(string id)
     {
@@ -438,6 +440,201 @@ internal static class CaptureTests
         },"pin and favorite persisted");
         Log("history pin and favorite UI","PASS");
     }
+
+    private static async Task WaitCondition(Func<bool> condition,string label)
+    {
+        var sw=Stopwatch.StartNew();
+        while(sw.ElapsedMilliseconds<10000)
+        {
+            try{if(await Task.Run(condition))return;}catch(ElementNotAvailableException){}
+            await Task.Delay(100);
+        }
+        throw new InvalidOperationException("Timeout: "+label);
+    }
+    private static AutomationElement? ManagerRoot()=>AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(
+        new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),
+        new PropertyCondition(AutomationElement.NameProperty,"AppShelf — Clipboard")));
+    private static async Task Shown(int count,bool on=true)
+    {
+        string label=(on?"Recording on":"Recording off")+" · Shown: "+count;
+        await WaitCondition(()=>ManagerRoot()?.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,label))!=null,"manager "+label);
+    }
+    private static async Task ManagerClick(string id)
+    {
+        await WaitCondition(()=>ManagerControl(id)?.Current.IsEnabled==true,id+" enabled");
+        await Task.Run(()=>((InvokePattern)ManagerControl(id)!.GetCurrentPattern(InvokePattern.Pattern)).Invoke());
+    }
+    private static async Task Search(string value)
+    {
+        await Task.Run(()=>((ValuePattern)ManagerControl("HistorySearch")!.GetCurrentPattern(ValuePattern.Pattern)).SetValue(value));
+    }
+    private static async Task Toggle(string id)
+    {
+        await Task.Run(()=>((TogglePattern)ManagerControl(id)!.GetCurrentPattern(TogglePattern.Pattern)).Toggle());
+    }
+    private static async Task Filter(string value)
+    {
+        await Task.Run(()=>{
+            var combo=ManagerControl("HistoryTypeFilter")!;
+            var expand=(ExpandCollapsePattern)combo.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+            expand.Expand();
+            var item=combo.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,value));
+            if(item==null)throw new InvalidOperationException("Filter option not found: "+value);
+            ((SelectionItemPattern)item.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+            if(expand.Current.ExpandCollapseState==ExpandCollapseState.Expanded)expand.Collapse();
+        });
+    }
+    private static async Task SelectRow(string cell)
+    {
+        await WaitCondition(()=>{
+            var list=ManagerControl("HistoryList");
+            var candidates=list?.FindAll(TreeScope.Descendants,new OrCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.DataItem),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem)));
+            if(candidates==null)return false;
+            foreach(AutomationElement row in candidates)
+            {
+                if(!row.TryGetCurrentPattern(SelectionItemPattern.Pattern,out object pattern))continue;
+                if(row.Current.Name==cell||row.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,cell))!=null)
+                {((SelectionItemPattern)pattern).Select();return true;}
+            }
+            return false;
+        },"select row "+cell);
+    }
+    private static async Task ConfirmAction(string id,bool yes)
+    {
+        await ManagerClick(id);
+        await WaitCondition(()=>{
+            // Restrict lookup to the plugin process, not an unrelated desktop dialog.
+            var button=AutomationElement.RootElement.FindFirst(TreeScope.Descendants,new AndCondition(
+                new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),
+                new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
+                new PropertyCondition(AutomationElement.NameProperty,yes?"Yes":"No")));
+            if(button==null)return false;
+            ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();return true;
+        },"confirmation "+id);
+    }
+    private static async Task TestManagerExtended(int n)
+    {
+        await Search("");await Shown(n);
+        await Toggle("HistoryFavorites");await Shown(1);
+        await Toggle("HistoryPinned");await Shown(1);
+        Check(true,"favorites and pinned filter UI");
+        await Toggle("HistoryFavorites");await Toggle("HistoryPinned");await Shown(n);
+        // PNG fixture has a unique image and Unicode summary, permitting deterministic selection.
+        await Write((13,U("PNG preview synthetic")),(F("PNG"),Png()));
+        await WaitRows(++n,"preview fixture");await Shown(n);
+        await Filter("Images");await Shown(4);
+        await Search("PNG preview synthetic");await Shown(1);
+        await SelectRow("PNG preview synthetic");
+        await WaitCondition(()=>ManagerControl("HistoryPreviewFormat")?.Current.IsEnabled==true,"format selector");
+        await Task.Run(()=>{
+            var combo=ManagerControl("HistoryPreviewFormat")!;
+            var exp=(ExpandCollapsePattern)combo.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+            exp.Expand();
+            var option=combo.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.NameProperty,"PNG"))
+                ??throw new InvalidOperationException("PNG preview format missing");
+            ((SelectionItemPattern)option.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+            if(exp.Current.ExpandCollapseState==ExpandCollapseState.Expanded)exp.Collapse();
+        });
+        await WaitCondition(()=>ManagerControl("HistorySaveImage")?.Current.IsEnabled==true&&ManagerControl("HistoryPreviewImage")?.Current.IsOffscreen==false,"decoded PNG preview");
+        Log("PNG preview through manager UI","PASS");
+        await ManagerClick("HistoryTogglePreview");
+        await WaitCondition(()=>ManagerControl("HistorySaveImage")?.Current.IsEnabled==false,"preview hidden");
+        await ManagerClick("HistoryTogglePreview");
+        await WaitCondition(()=>ManagerControl("HistoryPreviewText")?.Current.IsOffscreen==false,"preview restored");
+        Log("hide and restore preview","PASS");
+        await Filter("All types");await Search("");await Shown(n);
+        // Use pinned synthetic text with the normal full list visible in the screenshot.
+        await SelectRow("restart on");
+        await WaitCondition(()=>((ValuePattern)ManagerControl("HistoryPreviewText")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value=="restart on","screenshot selected preview");
+        await Screenshot();
+        await Search("PNG preview synthetic");await Shown(1);await SelectRow("PNG preview synthetic");
+        await ConfirmAction("HistoryDelete",false);await Shown(1);
+        Check(Rows().Count==n,"cancel single delete");
+        await ConfirmAction("HistoryDelete",true);await WaitRows(--n,"delete selected");await Shown(0);
+        Log("delete selected via UI","PASS");
+        await Search("");await Shown(n);
+        await ConfirmAction("HistoryClear",true);await WaitRows(1,"clear unpinned");await Shown(1);
+        Check(Rows().Single().Parts.TryGetValue("unicode",out var kept)&&Encoding.Unicode.GetString(kept)=="restart on","clear preserves pinned item");
+        await ConfirmAction("HistoryClearAll",false);await Shown(1);Check(Rows().Count==1,"cancel clear all");
+        await ConfirmAction("HistoryClearAll",true);await WaitRows(0,"clear all");await Shown(0);
+        Log("clear all including pinned via UI","PASS");
+    }
+    private static async Task Sample(string label)
+    {
+        // Let JIT, initial layout, database and UI Automation callbacks settle. No UIA calls or
+        // clipboard events during the measured interval.
+        await Task.Delay(4000);
+        child!.Refresh();var start=child.TotalProcessorTime;long wsStart=child.WorkingSet64;var sw=Stopwatch.StartNew();
+        await Task.Delay(12000);child.Refresh();
+        double cpu=(child.TotalProcessorTime-start).TotalMilliseconds/sw.Elapsed.TotalMilliseconds*100;
+        Log("benchmark "+label,"INFO",$"working set start MiB={wsStart/1048576.0:F1}; end MiB={child.WorkingSet64/1048576.0:F1}; private MiB={child.PrivateMemorySize64/1048576.0:F1}; one-core CPU={cpu:F2}% over {sw.Elapsed.TotalSeconds:F1}s");
+    }
+    private static async Task CloseManager()
+    {
+        await Task.Run(()=>((WindowPattern)ManagerRoot()!.GetCurrentPattern(WindowPattern.Pattern)).Close());
+        await WaitCondition(()=>ManagerRoot()==null,"manager closed");
+    }
+    private static async Task Benchmark()
+    {
+        await StartChild();await WaitUi("Recording off · Entries: 0");
+        await Sample("off settings");
+        await Click("Close");await Sample("off all closed");
+        await Rpc("settings");await WaitUi("Recording off · Entries: 0");
+        await Click("Enable test recording");await WaitUi("Recording on · Entries: 0");
+        for(int i=0;i<12;i++){await Write((13,U("benchmark synthetic "+i)));await WaitRows(i+1,"benchmark seed");}
+        await Sample("on settings");
+        await Click("Close");await Sample("on all closed");
+        await Rpc("invoke");await ManagerWait("HistoryList");await Shown(12);
+        await Search("benchmark synthetic 11");await Shown(1);await SelectRow("benchmark synthetic 11");
+        await WaitCondition(()=>((ValuePattern)ManagerControl("HistoryPreviewText")!.GetCurrentPattern(ValuePattern.Pattern)).Current.Value=="benchmark synthetic 11","benchmark text preview");
+        await Sample("on manager");
+        await Rpc("settings");await WaitUi("Recording on · Entries: 12");
+        await Sample("on manager and settings");
+        await Click("Stop recording");await WaitUi("Recording off · Entries: 12");
+        await Click("Close");await Shown(1,false);await Sample("off manager");
+        await CloseManager();await StopChild();
+    }
+    private static async Task Screenshot()
+    {
+        writer.Hide();
+        await Task.Delay(400);
+        var window=await Task.Run(()=>ManagerRoot())??throw new InvalidOperationException("Screenshot target missing");
+        IntPtr handle=new(window.Current.NativeWindowHandle);
+        // Capture only the plugin-owned HWND, never the desktop or other windows.
+        if(handle==IntPtr.Zero||GetWindowThreadProcessId(handle,out uint pid)==0||pid!=(uint)child!.Id||!GetWindowRect(handle,out Rect bounds))
+        {Log("manager screenshot","BLOCKED","Cannot validate window ownership");return;}
+        int w=bounds.Right-bounds.Left,h=bounds.Bottom-bounds.Top;
+        if(w<100||h<100||w>3000||h>2000){Log("manager screenshot","BLOCKED","Unexpected dimensions");return;}
+        IntPtr screen=GetDC(IntPtr.Zero),dc=IntPtr.Zero,bmp=IntPtr.Zero,old=IntPtr.Zero;
+        try{
+            if(screen==IntPtr.Zero||(dc=CreateCompatibleDC(screen))==IntPtr.Zero||(bmp=CreateCompatibleBitmap(screen,w,h))==IntPtr.Zero)
+            {Log("manager screenshot","BLOCKED","GDI allocation");return;}
+            old=SelectObject(dc,bmp);
+            if(!PrintWindow(handle,dc,2)){Log("manager screenshot","BLOCKED","PrintWindow failed");return;}
+            var source=Imaging.CreateBitmapSourceFromHBitmap(bmp,IntPtr.Zero,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+            var pixels=new FormatConvertedBitmap(source,PixelFormats.Bgra32,null,0);
+            var sample=new byte[w*h*4];pixels.CopyPixels(sample,w*4,0);
+            var colors=new HashSet<int>();for(int i=0;i<sample.Length;i+=4)colors.Add(sample[i]|sample[i+1]<<8|sample[i+2]<<16);
+            if(colors.Count<16){Log("manager screenshot","BLOCKED","Capture appears blank");return;}
+            var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(source));
+            using var file=File.Create(Path.Combine(root,"history-manager.png"));enc.Save(file);
+            Log("manager screenshot","PASS",$"{w}x{h}; synthetic plugin window only");
+        }
+        finally{if(old!=IntPtr.Zero)SelectObject(dc,old);if(bmp!=IntPtr.Zero)DeleteObject(bmp);if(dc!=IntPtr.Zero)DeleteDC(dc);if(screen!=IntPtr.Zero)ReleaseDC(IntPtr.Zero,screen);writer.Show();}
+    }
+    [StructLayout(LayoutKind.Sequential)]private struct Rect{public int Left,Top,Right,Bottom;}
+    [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
+    [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32.dll")]static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")]static extern int ReleaseDC(IntPtr hwnd,IntPtr dc);
+    [DllImport("user32.dll")]static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
+    [DllImport("gdi32.dll")]static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")]static extern IntPtr CreateCompatibleBitmap(IntPtr dc,int w,int h);
+    [DllImport("gdi32.dll")]static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+    [DllImport("gdi32.dll")]static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32.dll")]static extern bool DeleteDC(IntPtr dc);
     private static async Task NoNewWithoutChild(int count,string label){await Task.Delay(850);Check(Rows().Count==count,label);}
     [DllImport("user32.dll")]static extern bool OpenClipboard(IntPtr h);
     [DllImport("user32.dll")]static extern bool CloseClipboard();

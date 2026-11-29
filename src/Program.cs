@@ -156,14 +156,21 @@ internal sealed class PluginSession(Application app)
                 "Open plugin settings to enable test recording. History content browsing is planned for the next stage."),
             Margin=new Thickness(0,0,0,12),TextWrapping=TextWrapping.Wrap
         });
+        string? lastState=null;
+        long lastCount=-1;
+        bool lastAvailable=false;
         void Refresh()
         {
             string state=monitor?.Status ?? "off";
+            long count=monitor?.Count??0;
+            bool available=monitor!=null;
+            if(state==lastState&&count==lastCount&&available==lastAvailable)return;
+            lastState=state;lastCount=count;lastAvailable=available;
             string label=state switch {
                 "on"=>T("Запись включена","Recording on"),"starting"=>T("Запуск","Starting"),
                 "stopping"=>T("Остановка","Stopping"),"error"=>T("Ошибка: запись остановлена","Error: recording stopped"),
                 _=>T("Запись выключена","Recording off") };
-            status.Text=label+" · "+T("Записей: ","Entries: ")+(monitor?.Count??0);
+            status.Text=label+" · "+T("Записей: ","Entries: ")+count;
             if(toggle!=null && exclusions!=null)
             {
                 toggle.Content=state is "on" or "starting" ? T("Остановить запись","Stop recording") : T("Включить тестовую запись","Enable test recording");
