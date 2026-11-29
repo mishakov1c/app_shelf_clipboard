@@ -10,7 +10,8 @@ internal sealed class ClipboardMonitor(string directory) : IDisposable
     private CancellationTokenSource? stop;
     private Dispatcher? worker;
     private volatile string status="off";
-    private long count;
+    private long count,revision;
+    internal long Revision => Interlocked.Read(ref revision);
     internal string Status => status;
     internal long Count => Interlocked.Read(ref count);
     internal bool Start(IEnumerable<string> extra)
@@ -56,7 +57,7 @@ internal sealed class ClipboardMonitor(string directory) : IDisposable
                 if(clip!=null && !token.IsCancellationRequested)
                 {
                     if(!store!.Save(clip,DateTimeOffset.UtcNow,token)) { Fault(); return; }
-                    Interlocked.Exchange(ref count,store.Count());
+                    Interlocked.Exchange(ref count,store.Count()); Interlocked.Increment(ref revision);
                 }
             }
             catch(OperationCanceledException) { }
@@ -81,11 +82,11 @@ internal sealed class ClipboardMonitor(string directory) : IDisposable
             token.ThrowIfCancellationRequested();
             store=new HistoryStore(directory);
             store.Maintain(DateTimeOffset.UtcNow);
-            Interlocked.Exchange(ref count,store.Count());
+            Interlocked.Exchange(ref count,store.Count()); Interlocked.Increment(ref revision);
             retry=new DispatcherTimer(DispatcherPriority.Background,dispatcher){Interval=TimeSpan.FromMilliseconds(100)};
             retry.Tick+=(_,_)=>{retry.Stop();Capture();};
             maintenance=new DispatcherTimer(DispatcherPriority.Background,dispatcher){Interval=TimeSpan.FromHours(1)};
-            maintenance.Tick+=(_,_)=>{try { if(!token.IsCancellationRequested){store.Maintain(DateTimeOffset.UtcNow); Interlocked.Exchange(ref count,store.Count());} } catch { Fault(); }};
+            maintenance.Tick+=(_,_)=>{try { if(!token.IsCancellationRequested){store.Maintain(DateTimeOffset.UtcNow); Interlocked.Exchange(ref count,store.Count()); Interlocked.Increment(ref revision);} } catch { Fault(); }};
             source=new HwndSource(new HwndSourceParameters("ClipboardPlugin listener"){ParentWindow=new IntPtr(-3),WindowStyle=0,Width=0,Height=0});
             source.AddHook(Hook);
             if(!NativeClipboard.AddClipboardFormatListener(source.Handle)) throw new InvalidOperationException();

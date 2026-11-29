@@ -10,7 +10,7 @@ namespace ClipboardPlugin;
 internal sealed class PluginSession(Application app)
 {
     private const string PluginId = "mishakov1c.clipboard";
-    private const string Version = "0.2.0";
+    private const string Version = "0.3.0";
     private ClipboardMonitor? monitor;
     private string? dataDirectory;
     private bool backgroundStarted;
@@ -106,6 +106,12 @@ internal sealed class PluginSession(Application app)
             existing.Activate();
             return;
         }
+        if (isHistory)
+        {
+            if(dataDirectory==null)return;
+            var manager=new HistoryWindow(dataDirectory,english,()=>monitor?.Status??"off",()=>monitor?.Revision??0,()=>monitor?.Count??0);
+            history=manager;manager.Closed+=(_,_)=>history=null;manager.Show();manager.Activate();return;
+        }
         var window = new Window
         {
             Title = isHistory ? T("AppShelf — Буфер обмена", "AppShelf — Clipboard") : T("ClipboardPlugin — Настройки", "ClipboardPlugin — Settings"),
@@ -115,8 +121,8 @@ internal sealed class PluginSession(Application app)
         };
         var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(new TextBlock { Text = window.Title, FontSize = 20, TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(new TextBlock { Text = T("Разработка 0.2.0. Запись только после явного включения; история не зашифрована.",
-            "Development 0.2.0. Recording requires explicit consent; history is not encrypted."),
+        panel.Children.Add(new TextBlock { Text = T("Разработка 0.3.0. Запись только после явного включения; история не зашифрована.",
+            "Development 0.3.0. Recording requires explicit consent; history is not encrypted."),
             Margin = new Thickness(0, 18, 0, 12), TextWrapping = TextWrapping.Wrap });
         var status = new TextBlock { Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(status);
