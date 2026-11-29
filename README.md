@@ -1,30 +1,28 @@
-# ClipboardPlugin — development scaffold
+# ClipboardPlugin — development 0.2.0
 
-**Not a release.** Version 0.1.0 is an initial source scaffold for AppShelf API v1, not a working clipboard manager. No clipboard monitoring, history, hotkeys, PIN, encryption or storage are implemented. The plugin advertises only command/window/settings, so no background capture starts. It must not be distributed as 1.0.0.
+Not a release. Clipboard history is implemented at the capture and storage layer. **Recording is off after every process start**; open plugin settings and enable test recording explicitly. Do not use real work/password data or a real AppShelf profile for testing. No PIN protection, encryption, history browsing, paste or hotkeys yet. No public release until the agreed privacy and PIN requirements pass regression.
 
-- Windows 10/11 x64; .NET 8 SDK to build and **.NET 8 Desktop Runtime x64** to run. Framework-dependent publish is the default: self-contained WPF output exceeds API v1's 128 MiB unpacked package limit.
-- `powershell -NoProfile -ExecutionPolicy Bypass -File Build.ps1`
-- `artifacts/ClipboardPlugin-0.1.0.asplugin`: install in an isolated AppShelf test profile, explicitly enable, open history and settings, close/reopen, disable, test host shutdown. Check the English and Russian handshake. Do not use a real clipboard history or user profile for testing.
-- API: [AppShelf plugin architecture](https://github.com/mishakov1c/app_shelf/blob/main/docs/plugin-architecture.md). The scaffold implements binary framing, hello, ping, invoke, settings, shutdown and EOF handling. No unsolicited messages, arbitrary host execution or data exposure.
-- Agreed roadmap: [ClipboardPlugin](https://github.com/mishakov1c/app_shelf/blob/main/ROADMAP.md#clipboardplugin--согласованный-план-29112026).
+- Windows 10/11 x64; .NET 8 SDK to build, .NET 8 Desktop Runtime x64 to run. Framework-dependent publish remains the default.
+- Build: `powershell -NoProfile -ExecutionPolicy Bypass -File Build.ps1`. Output `artifacts/ClipboardPlugin-0.2.0.asplugin`.
+- API v1: hello, ping, startBackground, invoke, settings, shutdown; background capability only initializes an inactive monitor. AppShelf locale selects RU/EN. No history sent over IPC or included in backups.
+- Storage: `history.sqlite3` in host-selected plugin data directory. Unencrypted. Unicode, HTML, RTF, raw PNG/DIB/DIBV5 and file paths stored as opaque parts, one snapshot per capture. No HTML execution, image decoding or file content reads.
+- Source is clipboard owner's process name (best effort); unknown owner and known password managers skipped, custom EXE exclusions apply to owner and foreground process. Windows exclusion markers and common ignore markers checked before payload reads; malformed flags are skipped conservatively. These rules are not a guarantee that all secrets can be detected.
+- Dedicated STA listener, bounded retry on a busy clipboard, sequence checks, no capture of pre-existing contents, no network calls or contents in logs. Coalesced or delayed-rendering events may be skipped intentionally.
+- SHA-256 canonical multi-format deduplication; 5,000 records, 30-day retention for unpinned records, 20 MiB per snapshot. 512 MiB disk budget: conservatively reserve space for the rollback journal; cap main SQLite database at 248 MiB and logical payload at 240 MiB in this development version. Database/journal overhead and actual quota behavior need Windows validation. Full storage stops recording rather than discarding pinned records. Pin UI is not implemented.
+- Temporary extra EXE exclusions and consent are session-only. Stop is asynchronous; one already committing snapshot may finish before the status becomes off. On shutdown recording stops; background worker cannot keep the process alive.
 
-## License
-
-GPL-3.0-only. See [LICENSE](LICENSE). There are no third-party NuGet package dependencies; WPF and System.Text.Json come from .NET 8. The .NET runtime is not bundled.
-
-## Verification
-
-After building, extract the ZIP-format `.asplugin` into a temporary directory and run:
+## Tests
 
 ```powershell
+dotnet run --project tests/HistoryTests/HistoryTests.csproj -c Release
 .\tests\ProtocolSmoke.ps1 -Exe <extracted>\bin\ClipboardPlugin.exe -Utf8ParentInput
 powershell -NoProfile -STA -File tests\HostRuntime.ps1 -HostSourceDirectory <AppShelf-source>
 ```
 
-Host compatibility is pinned in CI to AppShelf `ea7bd499a08ca3f9cfebed2c66d7d5c27c9c00d5` (API v1 with RU/EN). Tests install into disposable profiles, exercise actual plugin windows and shutdown through the real host runtime. They do not start the full AppShelf application or read/write the Windows clipboard. See [verification report](docs/VERIFICATION.md) for coverage and limits.
+CI runs synthetic storage tests and the real pinned host installer/lifecycle tests with capture disabled. It does not manipulate the Windows clipboard. Native format reading, exclusion markers in actual clipboard data, busy/retry, delayed rendering, disk quota, stop and restart require a separate isolated Windows interactive acceptance (disposable VM/session; synthetic data only).
 
-CI builds, tests and uploads a development package only; it never publishes a GitHub Release.
+[AppShelf API](https://github.com/mishakov1c/app_shelf/blob/main/docs/plugin-architecture.md) · [ROADMAP](https://github.com/mishakov1c/app_shelf/blob/main/ROADMAP.md)
 
-## Next stage (not authorized by this scaffold)
+## License
 
-Monitoring and SQLite storage require separate approval, including exclusion markers, limits, deduplication, and tests with synthetic data. Add background capability only when the monitoring lifecycle is implemented. No history in host backups. No public release until the agreed privacy and PIN lock requirements pass regression.
+GPL-3.0-only. See [LICENSE](LICENSE). Added Microsoft.Data.Sqlite 8.0.28 and its transitive SQLite native dependencies; their own licenses apply. Review redistribution notices and dependency security before a public release. [Previous scaffold verification](docs/VERIFICATION.md).

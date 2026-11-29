@@ -9,7 +9,7 @@ $temp = Join-Path $env:LOCALAPPDATA ('Temp\opencode\ClipboardHost-' + [guid]::Ne
 [void][IO.Directory]::CreateDirectory($temp)
 $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
 try {
-    $package = Join-Path $root 'artifacts\ClipboardPlugin-0.1.0.asplugin'
+    $package = Join-Path $root 'artifacts\ClipboardPlugin-0.2.0.asplugin'
     $harness = @'
 using System;
 using System.Diagnostics;
@@ -22,7 +22,7 @@ using AppShelf;
 
 public static class ClipboardHostTests
 {
-    const string Id = "mishakov1c.clipboard", Version = "0.1.0";
+    const string Id = "mishakov1c.clipboard", Version = "0.2.0";
     delegate bool WindowCallback(IntPtr hwnd, IntPtr state);
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr state);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -58,7 +58,7 @@ public static class ClipboardHostTests
     {
         var window = AutomationElement.FromHandle(hwnd);
         Assert(window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, body)) != null,
-            "Missing localized scaffold notice");
+            "Missing localized development notice");
         Assert(window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, close)) != null,
             "Missing localized close button");
     }
@@ -77,7 +77,7 @@ public static class ClipboardHostTests
             Assert(!store.BackupDataEnabled(Id), "Implicit backup consent");
             var manifest = store.ReadInstalled(Id);
             Assert(manifest.ApiVersion == 1 && manifest.Version == Version &&
-                manifest.Capabilities.Length == 3 && manifest.BackupFiles == null, "Unexpected manifest");
+                manifest.Capabilities.Length == 4 && manifest.BackupFiles == null, "Unexpected manifest");
             int pid = 0;
             using (var runtime = new PluginRuntime(store, 5000, locale))
             {
@@ -86,15 +86,15 @@ public static class ClipboardHostTests
                 catch { rejected = true; }
                 Assert(rejected && runtime.State(Id).ProcessId == 0, "Disabled package started");
                 runtime.SetEnabledAsync(Id, true).GetAwaiter().GetResult();
-                Assert(runtime.State(Id).ProcessId == 0, "Foreground-only package started on enable");
+                Assert(runtime.State(Id).ProcessId > 0, "Background lifecycle did not start");
                 var commands = runtime.GetCommandsAsync(Id, Version).GetAwaiter().GetResult();
                 pid = runtime.State(Id).ProcessId;
                 Assert(pid > 0 && commands.Length == 1 && commands[0].Id == "open" &&
                     commands[0].Label == (en ? "Clipboard history" : "История буфера"), "Host handshake/locale");
                 string history = en ? "AppShelf — Clipboard" : "AppShelf — Буфер обмена";
                 string settings = en ? "ClipboardPlugin — Settings" : "ClipboardPlugin — Настройки";
-                string body = en ? "Development scaffold 0.1.0. History, clipboard capture and PIN protection are not implemented yet."
-                    : "Каркас разработки 0.1.0. История, мониторинг и PIN-защита ещё не реализованы.";
+                string body = en ? "Development 0.2.0. Recording requires explicit consent; history is not encrypted."
+                    : "Разработка 0.2.0. Запись только после явного включения; история не зашифрована.";
                 runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
                 runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
                 Wait(delegate { return Window(pid, history) != IntPtr.Zero && Window(pid, settings) != IntPtr.Zero; }, "Windows not opened");
@@ -124,7 +124,7 @@ public static class ClipboardHostTests
             // Same disposal path used by the host at shutdown.
             Exited(pid);
             Assert(Directory.GetFiles(store.GetDataDirectory(Id), "*", SearchOption.AllDirectories).Length == 0,
-                "Scaffold wrote user data");
+                "Background recorded without explicit consent");
             store.Remove(Id);
             Assert(store.List().Count == 0, "Uninstall failed");
             Console.WriteLine("PASS " + locale + ": trust, install disabled, enable, real windows/content, restore/reopen, ping, disable, host runtime shutdown, uninstall");
