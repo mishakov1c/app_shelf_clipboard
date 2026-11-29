@@ -12,3 +12,13 @@ The matched native test checks explicit opt-in, actual Win32 clipboard notificat
 Targets (hypotheses, not guarantees): ~20 MiB background, ~50 MiB window; near-zero idle CPU. Compare private bytes separately from working set. Keep the 0.4.0 development branch independent.
 
 Run only through experimental workflow; no production releases are triggered.
+
+## Stage 2 — Rust mixed-media research
+
+Separate executable `rust/stage2.rs` and `MeasureStage2.ps1`; stage 1 stays unchanged. The new job writes only synthetic 320x240 24-bit CF_DIB images and wide CF_HDROP lists (two nonexistent fixture paths each) from the owned writer process. The probe validates the fixture bytes, persists BLOBs with type metadata, and never opens a listed file. It displays a native paged ListBox, text details, and a 128x96 nearest-neighbor GDI thumbnail; selection works via commands and Win32 selection notifications. The harness verifies exact stored payloads, database reopening, two pages of 100 entries, 20 open/close cycles, and 180 seconds of idle recording after a mixed 5000-row workload. The idle duration can be increased up to 1800 seconds by parameter, subject to workflow timeout. This is a limited preliminary UI, not the final clipboard manager.
+
+Stage 2 is Rust-only; it is not an equal-feature Rust versus AOT comparison. Stage 1 is still run as a separate job. No real user clipboard, arbitrary image parsing, file access, HTML/RTF, release, or production installation. Thumbnail attachment is tested programmatically, not visual quality. A three-minute idle sample is not proof of long-term stability.
+
+### Host integration boundary
+
+The production manifest is API version 1. `src/Protocol.cs` uses a four-byte little-endian length followed by UTF-8 JSON (1..65536 bytes), bounded JSON depth and duplicate-field rejection. `tests/ProtocolSmoke.ps1` expects hello (plugin ID/version, locale, dataDirectory), ping, startBackground (no recording/data creation by default), rejection of duplicate start, shutdown, and termination on malformed input or EOF. The experiment's newline protocol is incompatible with that framing; no host integration is claimed. Before any production package: implement the framed protocol separately, pass both locales and negative tests, then run the actual AppShelf plugin-host lifecycle on an isolated Windows runner. Keep production opt-in and privacy semantics, and do not substitute the laboratory commands for the host protocol.

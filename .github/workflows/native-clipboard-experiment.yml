@@ -71,3 +71,36 @@ jobs:
             ${{ runner.temp }}/wpf-reference-benchmark/capture-report.json
             ${{ runner.temp }}/wpf-reference-stress/capture-report.json
           if-no-files-found: warn
+  rust-stage2:
+    if: github.ref == 'refs/heads/experiment/native-clipboard-benchmark'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate stage 2 PowerShell
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'experiments/native-clipboard/MeasureStage2.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | Out-String | Write-Host; throw 'Stage 2 syntax errors' }
+      - name: Build mixed-media Rust probe
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain install failed' }
+          rustc +1.85.1 --edition=2021 -C opt-level=3 -C strip=symbols -C panic=abort experiments/native-clipboard/rust/stage2.rs -o "$env:RUNNER_TEMP\ClipboardRustStage2.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Stage 2 build failed' }
+      - name: Mixed-media clipboard and resource workload
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File experiments/native-clipboard/MeasureStage2.ps1 -Rust "$env:RUNNER_TEMP\ClipboardRustStage2.exe" -Report "$env:RUNNER_TEMP\rust-stage2-report"
+          if ($LASTEXITCODE -ne 0) { throw 'Stage 2 workload failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-stage2-report
+          path: ${{ runner.temp }}/rust-stage2-report/native-results.json
+          if-no-files-found: warn
