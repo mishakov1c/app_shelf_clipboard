@@ -1,9 +1,9 @@
-# ClipboardPlugin — development 0.3.0
+# ClipboardPlugin — development 0.4.0
 
 Not a release. Clipboard history has a full manager window with search, format filters, pinned/favorite records, deletion and explicit clear actions, plus a resizable/hideable preview. **Recording is off after every process start**; open plugin settings and enable test recording explicitly. Do not use real work/password data or a real AppShelf profile for testing. No PIN protection, encryption, paste or hotkeys yet. No public release until the agreed privacy and PIN requirements pass regression.
 
 - Windows 10/11 x64; .NET 8 SDK to build, .NET 8 Desktop Runtime x64 to run. Framework-dependent publish remains the default.
-- Build: `powershell -NoProfile -ExecutionPolicy Bypass -File Build.ps1`. Output `artifacts/ClipboardPlugin-0.3.0.asplugin`.
+- Build: `powershell -NoProfile -ExecutionPolicy Bypass -File Build.ps1`. Output `artifacts/ClipboardPlugin-0.4.0.asplugin`.
 - API v1: hello, ping, startBackground, invoke, settings, shutdown; background capability only initializes an inactive monitor. AppShelf locale selects RU/EN. No history sent over IPC or included in backups.
 - Storage: `history.sqlite3` in host-selected plugin data directory. Unencrypted. Unicode, HTML, RTF, raw PNG/DIB/DIBV5 and file paths stored as opaque parts, one snapshot per capture. No HTML execution or file content reads; image decoding is limited to explicit local preview.
 - Source is clipboard owner's process name (best effort); unknown owner and known password managers skipped, custom EXE exclusions apply to owner and foreground process. Windows exclusion markers and common ignore markers checked before payload reads; malformed flags are skipped conservatively. These rules are not a guarantee that all secrets can be detected.
@@ -36,3 +36,6 @@ Manager also exposes recording start/stop using the same session exclusions as S
 ## Preview distribution
 
 The manifest declares the GitHub release source. Install a `.asplugin` from [Releases](https://github.com/mishakov1c/app_shelf_clipboard/releases), or check for updates in AppShelf with plugin prereleases enabled. Preview publication requires an explicitly approved `release-preview: ClipboardPlugin X.Y.Z` commit on main and successful Windows CI; ordinary commits never publish. No stable publication workflow is enabled yet.
+
+
+0.4.0 increment 1: global Ctrl+Shift+V (alternatives Ctrl+Shift+B/J/H or disabled) and compact search/list. Conflict retains the previously registered shortcut. Settings are persisted only on explicit Apply; capture consent remains session-only. Clipboard writes and automatic paste are not implemented in this increment.

@@ -77,7 +77,7 @@ internal static class CaptureTests
     {
         var request=new Dictionary<string,object?>{{"apiVersion",1},{"id",++requestId},{"method",method}};
         if(method=="invoke")request["commandId"]="open";
-        if(method=="hello"){request["pluginId"]="mishakov1c.clipboard";request["pluginVersion"]="0.3.0";request["locale"]="en-US";request["dataDirectory"]=data;}
+        if(method=="hello"){request["pluginId"]="mishakov1c.clipboard";request["pluginVersion"]=FileVersionInfo.GetVersionInfo(exe).FileVersion!.Split('.').Take(3).Aggregate((a,b)=>a+"."+b);request["locale"]="en-US";request["dataDirectory"]=data;}
         byte[] json=JsonSerializer.SerializeToUtf8Bytes(request), header=BitConverter.GetBytes(json.Length);
         var input=child!.StandardInput.BaseStream;
         await input.WriteAsync(header);await input.WriteAsync(json);await input.FlushAsync();

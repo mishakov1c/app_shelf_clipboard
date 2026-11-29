@@ -3,7 +3,7 @@
   "apiVersion": 1,
   "id": "mishakov1c.clipboard",
   "name": "ClipboardPlugin",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "entryPoint": "bin/ClipboardPlugin.exe",
   "description": "Local clipboard history manager (development; opt-in recording per session).",
   "publisher": "mishakov1c",

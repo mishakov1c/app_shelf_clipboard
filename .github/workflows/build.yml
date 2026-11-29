@@ -33,7 +33,7 @@ jobs:
         timeout-minutes: 2
         shell: powershell
         run: |
-          $archive = 'artifacts/ClipboardPlugin-0.3.0.asplugin'
+          $archive = 'artifacts/ClipboardPlugin-0.4.0.asplugin'
           Copy-Item $archive "$env:RUNNER_TEMP\clipboard-test.zip"
           Expand-Archive "$env:RUNNER_TEMP\clipboard-test.zip" "$env:RUNNER_TEMP\clipboard-test"
           .\tests\ProtocolSmoke.ps1 -Exe "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" -Utf8ParentInput
@@ -136,7 +136,7 @@ jobs:
           $notes = @(
             'Development preview; not a stable release. Requires AppShelf 2.26.0 and .NET 8 Desktop Runtime x64.',
             '',
-            'Recording is explicitly opt-in per process. History is not encrypted; PIN, quick window and paste are not available in 0.3.0. Use synthetic data only.',
+            'Recording is explicitly opt-in per process. History is not encrypted and PIN is not implemented. Use synthetic data only.',
             'Schema v2 migration is transactional; downgrading to 0.2.0 requires a compatible backup.',
             'Install or update via AppShelf plugin manager with prereleases enabled, or download the .asplugin asset.',
             'Windows CI, capture/UI acceptance and synthetic stress tests passed. Raw DIB capture remains independently unverified.'
