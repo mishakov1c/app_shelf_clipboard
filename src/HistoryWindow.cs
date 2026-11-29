@@ -21,6 +21,9 @@ internal sealed class HistoryWindow : Window
     private readonly SemaphoreSlim renderGate=new(1,1);
     private CancellationTokenSource? renderWork;
     private string? readError;
+    private readonly TextBlock empty=new(){TextWrapping=TextWrapping.Wrap,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+    private readonly Dictionary<string,BitmapSource?> thumbnails=new();
+    private readonly SemaphoreSlim thumbnailGate=new(1,1);
     private readonly TextBox search=new(){MinWidth=180};
     private readonly ComboBox filter=new(){MinWidth=110};
     private readonly CheckBox onlyFavorite=new(),onlyPinned=new();
@@ -45,7 +48,7 @@ internal sealed class HistoryWindow : Window
     private string T(string ru,string en)=>english?en:ru;
     private string Db=>Path.Combine(directory,"history.sqlite3");
     private sealed record Filter(string Label,ClipFormats Flag){public override string ToString()=>Label;}
-    private sealed record Item(HistoryEntry Entry,string Summary,string Kind,string Time,string Source,string Marks);
+    private sealed record Item(HistoryEntry Entry,string Summary,string Kind,string Time,string Source,string Marks){public override string ToString()=>Summary;}
     private sealed record FormatOption(ClipPart Part,string Label){public override string ToString()=>Label;}
     private static void Id(FrameworkElement c,string id)=>System.Windows.Automation.AutomationProperties.SetAutomationId(c,id);
     internal HistoryWindow(string directory,bool english,Func<string> monitorStatus,Func<long> revision,Func<long> monitorCount,Action<Action<HistoryStore>> mutateHistory)
@@ -53,14 +56,15 @@ internal sealed class HistoryWindow : Window
         this.directory=directory;this.english=english;this.monitorStatus=monitorStatus;this.revision=revision;this.monitorCount=monitorCount;this.mutateHistory=mutateHistory;
         Title=T("AppShelf — Буфер обмена","AppShelf — Clipboard");
         Width=1000;Height=650;MinWidth=550;MinHeight=420;WindowStartupLocation=WindowStartupLocation.CenterScreen;
-        Background=new SolidColorBrush(Color.FromRgb(17,24,39));Foreground=Brushes.White;FontFamily=new FontFamily("Segoe UI");
+        PluginAppearance.Apply(this);PluginAppearance.Remember(this,directory,"history");
         var root=new DockPanel{Margin=new Thickness(14)};
         var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         top.Children.Add(new TextBlock{Text=T("История буфера обмена","Clipboard history"),FontSize=23,Margin=new Thickness(0,0,0,6)});
         top.Children.Add(new TextBlock{Text=T("Разработка 0.3.0. Запись только после явного включения; история не зашифрована.",
             "Development 0.3.0. Recording requires explicit consent; history is not encrypted."),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
         var filters=new WrapPanel{Margin=new Thickness(0,0,0,8)};top.Children.Add(filters);
-        Id(search,"HistorySearch");search.ToolTip=T("Поиск по содержимому и источнику","Search content and source");filters.Children.Add(search);
+        Id(search,"HistorySearch");search.ToolTip=T("Поиск по содержимому и источнику","Search content and source");
+        var searchBox=new StackPanel();searchBox.Children.Add(new TextBlock{Text=T("Поиск в истории","Search history"),Foreground=PluginAppearance.Brush("#A7B8CD"),FontSize=11});searchBox.Children.Add(search);filters.Children.Add(searchBox);
         foreach(var f in new[]{new Filter(T("Все типы","All types"),0),new Filter(T("Текст","Text"),ClipFormats.Text),
             new Filter("HTML",ClipFormats.Html),new Filter("RTF",ClipFormats.Rtf),new Filter(T("Изображения","Images"),ClipFormats.Image),
             new Filter(T("Файлы","Files"),ClipFormats.Files),new Filter(T("Ссылки","Links"),ClipFormats.Link)})filter.Items.Add(f);
@@ -71,7 +75,7 @@ internal sealed class HistoryWindow : Window
         togglePreview.Content=T("Скрыть просмотр","Hide preview");togglePreview.Click+=(_,_)=>TogglePreview();
         filters.Children.Add(togglePreview);togglePreview.Margin=new Thickness(8,0,0,0);
         var bottom=new WrapPanel{Margin=new Thickness(0,8,0,0)};DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);
-        foreach(var b in new[]{pin,favorite,delete,clear,clearAll,saveImage}){b.Padding=new Thickness(8,4,8,4);b.Margin=new Thickness(0,0,6,4);bottom.Children.Add(b);}
+        foreach(var b in new[]{pin,favorite,delete,saveImage,clear,clearAll}){b.Padding=new Thickness(8,4,8,4);b.Margin=new Thickness(0,0,6,4);bottom.Children.Add(b);}
         pin.Content=T("Закрепить","Pin");favorite.Content=T("В избранное","Favorite");delete.Content=T("Удалить","Delete");
         clear.Content=T("Очистить незакреплённые","Clear unpinned");clearAll.Content=T("Очистить всё","Clear all");saveImage.Content=T("Сохранить PNG","Save PNG");
         Id(pin,"HistoryPin");Id(favorite,"HistoryFavorite");Id(delete,"HistoryDelete");Id(clear,"HistoryClear");Id(clearAll,"HistoryClearAll");Id(saveImage,"HistorySaveImage");
@@ -88,11 +92,10 @@ internal sealed class HistoryWindow : Window
         content.ColumnDefinitions.Add(dividerColumn);content.ColumnDefinitions.Add(detailsColumn);root.Children.Add(content);
         list.SelectionMode=SelectionMode.Single;Id(list,"HistoryList");VirtualizingPanel.SetIsVirtualizing(list,true);
         VirtualizingPanel.SetVirtualizationMode(list,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(list,true);
-        var view=new GridView();list.View=view;
-        void Col(string header,string binding,double width)=>view.Columns.Add(new GridViewColumn{Header=header,DisplayMemberBinding=new Binding(binding),Width=width});
-        Col(T("Запись","Entry"),"Summary",240);Col(T("Тип","Type"),"Kind",100);Col(T("Время","Time"),"Time",125);
-        Col(T("Источник","Source"),"Source",110);Col(T("Отметки","Marks"),"Marks",70);
-        content.Children.Add(list);
+        list.ItemTemplate=RowTemplate();
+        var listPanel=new Grid();listPanel.Children.Add(list);empty.Foreground=PluginAppearance.Brush("#A7B8CD");empty.IsHitTestVisible=false;
+        listPanel.Children.Add(empty);content.Children.Add(listPanel);
+        ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
         var splitter=new GridSplitter{Width=6,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,Background=Brushes.SlateGray};
         Grid.SetColumn(splitter,1);content.Children.Add(splitter);
         var details=new DockPanel{Margin=new Thickness(8,0,0,0)};Grid.SetColumn(details,2);content.Children.Add(details);
@@ -114,7 +117,75 @@ internal sealed class HistoryWindow : Window
         };
         Content=root;UpdateButtons();UpdateStatus();
         Loaded+=async (_,_)=>{lastRevision=revision();refresh.Start();await LoadList();};
-        Closed+=(_,_)=>{closed=true;refresh.Stop();debounce.Stop();listWork?.Cancel();previewWork?.Cancel();renderWork?.Cancel();formats.ItemsSource=null;selectedParts=null;bitmap=null;image.Source=null;text.Clear();list.ItemsSource=null;};
+        Closed+=(_,_)=>{closed=true;refresh.Stop();debounce.Stop();listWork?.Cancel();previewWork?.Cancel();renderWork?.Cancel();thumbnails.Clear();formats.ItemsSource=null;selectedParts=null;bitmap=null;image.Source=null;text.Clear();list.ItemsSource=null;};
+    }
+    private DataTemplate RowTemplate()
+    {
+        var panel=new FrameworkElementFactory(typeof(DockPanel));panel.SetValue(DockPanel.LastChildFillProperty,true);
+        var marks=new FrameworkElementFactory(typeof(TextBlock));
+        marks.SetBinding(TextBlock.TextProperty,new Binding("Marks"));marks.SetValue(DockPanel.DockProperty,Dock.Right);
+        marks.SetValue(TextBlock.ForegroundProperty,PluginAppearance.Brush("#F2CA73"));marks.SetValue(FrameworkElement.MarginProperty,new Thickness(7,0,0,0));panel.AppendChild(marks);
+        var thumb=new FrameworkElementFactory(typeof(Image));thumb.SetValue(DockPanel.DockProperty,Dock.Left);
+        thumb.SetValue(FrameworkElement.WidthProperty,48.0);thumb.SetValue(FrameworkElement.HeightProperty,38.0);
+        thumb.SetValue(FrameworkElement.MarginProperty,new Thickness(0,0,8,0));thumb.SetValue(Image.StretchProperty,Stretch.Uniform);
+        thumb.SetValue(UIElement.VisibilityProperty,Visibility.Collapsed);
+        thumb.AddHandler(FrameworkElement.LoadedEvent,new RoutedEventHandler(ThumbnailLoaded));
+        thumb.AddHandler(FrameworkElement.UnloadedEvent,new RoutedEventHandler(ThumbnailUnloaded));
+        panel.AppendChild(thumb);
+        var body=new FrameworkElementFactory(typeof(StackPanel));
+        var summary=new FrameworkElementFactory(typeof(TextBlock));summary.SetBinding(TextBlock.TextProperty,new Binding("Summary"));
+        summary.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);summary.SetValue(TextBlock.FontWeightProperty,FontWeights.SemiBold);body.AppendChild(summary);
+        var source=new FrameworkElementFactory(typeof(TextBlock));source.SetBinding(TextBlock.TextProperty,new Binding("Source"));
+        source.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);source.SetValue(TextBlock.ForegroundProperty,PluginAppearance.Brush("#A7B8CD"));
+        source.SetValue(TextBlock.FontSizeProperty,11.0);source.SetValue(FrameworkElement.MarginProperty,new Thickness(0,4,0,0));body.AppendChild(source);
+        panel.AppendChild(body);return new DataTemplate{VisualTree=panel};
+    }
+    private void ThumbnailLoaded(object sender,RoutedEventArgs e)
+    {
+        if(sender is not Image image)return;
+        image.DataContextChanged-=ThumbnailChanged;image.DataContextChanged+=ThumbnailChanged;
+        _=LoadThumbnail(image);
+    }
+    private void ThumbnailUnloaded(object sender,RoutedEventArgs e)
+    {
+        if(sender is not Image image)return;
+        image.DataContextChanged-=ThumbnailChanged;
+        if(image.Tag is CancellationTokenSource old)old.Cancel();
+        image.Tag=null;image.Source=null;
+    }
+    private void ThumbnailChanged(object sender,DependencyPropertyChangedEventArgs e)
+    {if(sender is Image image)_=LoadThumbnail(image);}
+    private async Task LoadThumbnail(Image target)
+    {
+        if(target.Tag is CancellationTokenSource previous)previous.Cancel();
+        target.Tag=null;target.Source=null;target.Visibility=Visibility.Collapsed;
+        if(closed||target.DataContext is not Item item||(item.Entry.Formats&ClipFormats.Image)==0)return;
+        if(thumbnails.TryGetValue(item.Entry.Key,out var cached))
+        {target.Source=cached;target.Visibility=cached==null?Visibility.Collapsed:Visibility.Visible;return;}
+        var cts=new CancellationTokenSource();target.Tag=cts;bool entered=false;
+        try{
+            await thumbnailGate.WaitAsync(cts.Token);entered=true;cts.Token.ThrowIfCancellationRequested();
+            BitmapSource? thumb;
+            if(!thumbnails.TryGetValue(item.Entry.Key,out thumb))
+            {
+                thumb=await Task.Run(()=>{
+                    using var store=new HistoryStore(directory);
+                    var part=store.Read(item.Entry.Key)?.FirstOrDefault(p=>p.Format is "png" or "dib" or "dibv5");
+                    if(part==null)return null;
+                    var bitmap=ImagePreview.Decode(part);
+                    double scale=Math.Min(1,80.0/Math.Max(bitmap.PixelWidth,bitmap.PixelHeight));
+                    var reduced=new TransformedBitmap(bitmap,new ScaleTransform(scale,scale));reduced.Freeze();return (BitmapSource)reduced;
+                },cts.Token);
+                if(closed||cts.IsCancellationRequested)return;
+                if(thumbnails.Count>=64)thumbnails.Remove(thumbnails.Keys.First());
+                thumbnails[item.Entry.Key]=thumb;
+            }
+            if(!closed&&!cts.IsCancellationRequested&&ReferenceEquals(target.DataContext,item))
+            {target.Source=thumb;target.Visibility=thumb==null?Visibility.Collapsed:Visibility.Visible;}
+        }
+        catch(OperationCanceledException){}
+        catch{if(!closed&&!cts.IsCancellationRequested){if(thumbnails.Count>=64)thumbnails.Remove(thumbnails.Keys.First());thumbnails[item.Entry.Key]=null;}}
+        finally{if(entered)thumbnailGate.Release();if(ReferenceEquals(target.Tag,cts))target.Tag=null;cts.Dispose();}
     }
     private bool Confirm(string message)=>MessageBox.Show(this,message,Title,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
     private void Schedule(){if(closed)return;listWork?.Cancel();debounce.Stop();debounce.Start();}
@@ -123,6 +194,8 @@ internal sealed class HistoryWindow : Window
         string label=monitorStatus() switch{"on"=>T("Запись включена","Recording on"),"starting"=>T("Запуск","Starting"),
             "stopping"=>T("Остановка","Stopping"),"error"=>T("Ошибка записи","Recording error"),_=>T("Запись выключена","Recording off")};
         string value=label+" · "+T("Показано: ","Shown: ")+list.Items.Count+(busy?" · "+T("Обработка…","Working…"):"");
+        empty.Visibility=list.Items.Count==0?Visibility.Visible:Visibility.Collapsed;
+        empty.Text=monitorCount()==0?T("История пока пуста","History is empty"):T("Нет подходящих записей","No matching entries");
         if(readError!=null)value+=" · "+readError;
         if(status.Text!=value)status.Text=value;
     }

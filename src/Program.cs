@@ -127,6 +127,7 @@ internal sealed class PluginSession(Application app)
             MinWidth = 350, MinHeight = 200, Background = new SolidColorBrush(Color.FromRgb(17, 24, 39)),
             Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI"), WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
+        PluginAppearance.Apply(window);PluginAppearance.Remember(window,dataDirectory!,"settings");
         var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(new TextBlock { Text = window.Title, FontSize = 20, TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(new TextBlock { Text = T("Разработка 0.3.0. Запись только после явного включения; история не зашифрована.",
@@ -188,7 +189,7 @@ internal sealed class PluginSession(Application app)
         var close = new Button { Content = T("Закрыть", "Close"), Width = 110, HorizontalAlignment = HorizontalAlignment.Left };
         close.Click += (_, _) => window.Close();
         panel.Children.Add(close);
-        window.Content = panel;
+        window.Content = new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         window.Closed += (_, _) => { if (isHistory) history = null; else settings = null; };
         if (isHistory) history = window; else settings = window;
         window.Show(); window.Activate();
