@@ -470,7 +470,12 @@ internal static class CaptureTests
     }
     private static async Task Toggle(string id)
     {
-        await Task.Run(()=>((TogglePattern)ManagerControl(id)!.GetCurrentPattern(TogglePattern.Pattern)).Toggle());
+        await Task.Run(()=>{
+            var pattern=(TogglePattern)ManagerControl(id)!.GetCurrentPattern(TogglePattern.Pattern);
+            var previous=pattern.Current.ToggleState;
+            pattern.Toggle();
+            if(pattern.Current.ToggleState==previous)throw new InvalidOperationException("Filter checkbox did not toggle: "+id);
+        });
     }
     private static async Task Filter(string value)
     {
@@ -517,10 +522,10 @@ internal static class CaptureTests
     private static async Task TestManagerExtended(int n)
     {
         await Search("");await Shown(n);
-        await Toggle("HistoryFavorites");await Shown(1);
-        await Toggle("HistoryPinned");await Shown(1);
+        await Toggle("HistoryFavorites");await Shown(1);Log("favorites filter UI","PASS");
+        await Toggle("HistoryPinned");await Shown(1);Log("combined favorites and pinned filter UI","PASS");
         Check(true,"favorites and pinned filter UI");
-        await Toggle("HistoryFavorites");await Toggle("HistoryPinned");await Shown(n);
+        await Toggle("HistoryFavorites");await Toggle("HistoryPinned");await Shown(n);Log("clear checkbox filters UI","PASS");
         // PNG fixture has a unique image and Unicode summary, permitting deterministic selection.
         await Write((13,U("PNG preview synthetic")),(F("PNG"),Png()));
         await WaitRows(++n,"preview fixture");await Shown(n);

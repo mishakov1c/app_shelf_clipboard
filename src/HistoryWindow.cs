@@ -96,7 +96,9 @@ internal sealed class HistoryWindow : Window
         formats.Margin=new Thickness(0,6,0,6);Id(formats,"HistoryPreviewFormat");Id(text,"HistoryPreviewText");Id(image,"HistoryPreviewImage");
         var previews=new Grid();details.Children.Add(previews);previews.Children.Add(text);imageScroll.Content=image;previews.Children.Add(imageScroll);imageScroll.Visibility=Visibility.Collapsed;
         search.MaxLength=256;search.TextChanged+=(_,_)=>Schedule();
-        filter.SelectionChanged+=(_,_)=>Schedule();onlyFavorite.Click+=(_,_)=>Schedule();onlyPinned.Click+=(_,_)=>Schedule();
+        filter.SelectionChanged+=(_,_)=>Schedule();
+        onlyFavorite.Checked+=(_,_)=>Schedule();onlyFavorite.Unchecked+=(_,_)=>Schedule();
+        onlyPinned.Checked+=(_,_)=>Schedule();onlyPinned.Unchecked+=(_,_)=>Schedule();
         list.SelectionChanged+=async (_,_)=>{if(!applying){selectedKey=(list.SelectedItem as Item)?.Entry.Key;await LoadPreview();}};
         formats.SelectionChanged+=async (_,_)=>await RenderSelected();
         PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){Close();e.Handled=true;}};

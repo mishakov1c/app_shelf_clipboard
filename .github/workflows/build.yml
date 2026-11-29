@@ -25,9 +25,11 @@ jobs:
         shell: powershell
         run: dotnet run --project tests/HistoryTests/HistoryTests.csproj -c Release
       - name: Build package
+        id: package
         shell: powershell
         run: .\Build.ps1
       - name: Protocol smoke test (no clipboard capture)
+        id: unpack
         timeout-minutes: 2
         shell: powershell
         run: |
@@ -46,12 +48,15 @@ jobs:
           dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\clipboard-capture-report"
           if ($LASTEXITCODE -ne 0) { throw "Desktop capture acceptance failed" }
       - name: Checkout previous tested manager for matched benchmark
+        id: baseline
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.unpack.outcome == 'success' }}
         uses: actions/checkout@v5
         with:
           ref: 89840aadb7442c5405430f7b523dcb0c483fd0f6
           path: benchmark-baseline
           persist-credentials: false
       - name: Compare matched idle states on the same runner
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         timeout-minutes: 8
         shell: pwsh
         run: |
