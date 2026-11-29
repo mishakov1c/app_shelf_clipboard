@@ -1,5 +1,5 @@
 // Synthetic Windows-only benchmark. Not an AppShelf plugin; no release package.
-use std::{env,ffi::{c_char,c_void,CStr,CString},io::{self,BufRead,Write},mem::{size_of,zeroed},ptr::{null,null_mut},sync::mpsc,thread};
+use std::{env,ffi::{c_char,c_void,CStr,CString},io::{self,BufRead,Write},mem::zeroed,ptr::{null,null_mut},sync::mpsc,thread};
 type Hwnd=*mut c_void; type Db=*mut c_void; type Stmt=*mut c_void;
 #[repr(C)] struct Point{x:i32,y:i32}
 #[repr(C)] struct Msg{hwnd:Hwnd,message:u32,wparam:usize,lparam:isize,time:u32,pt:Point,private:u32}
@@ -71,6 +71,7 @@ impl Drop for Store{fn drop(&mut self){unsafe{sqlite3_close(self.0);}}}
 fn capture(h:Hwnd,owner:u32,s:&Store){unsafe{
  let mut pid=0;GetWindowThreadProcessId(GetClipboardOwner(),&mut pid);
  if pid!=owner || OpenClipboard(h)==0{return;}
+ pid=0;GetWindowThreadProcessId(GetClipboardOwner(),&mut pid);if pid!=owner{CloseClipboard();return;}
  let mem=GetClipboardData(13);
  if !mem.is_null(){let n=GlobalSize(mem)/2;if n>0&&n<=8192{
   let p=GlobalLock(mem);if !p.is_null(){

@@ -13,11 +13,11 @@ internal static class Probe
     {public uint Style;public nint Proc;public int Cls,Wnd;public nint Instance,Icon,Cursor,Background,Menu;[MarshalAs(UnmanagedType.LPWStr)]public string Name;}
     static readonly WndProc WindowProc=Window;
     static nint Window(nint h,uint m,nuint w,nint l){if(m==0x10){ShowWindow(h,0);return 0;}return DefWindowProcW(h,m,w,l);}
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern ushort RegisterClassW(ref WndClass c);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern nint CreateWindowExW(uint ex,string cls,string title,uint style,int x,int y,int w,int h,nint parent,nint menu,nint instance,nint param);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern ushort RegisterClassW(ref WndClass c);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern nint CreateWindowExW(uint ex,string cls,string title,uint style,int x,int y,int w,int h,nint parent,nint menu,nint instance,nint param);
     [DllImport("user32.dll")] static extern nint DefWindowProcW(nint h,uint m,nuint w,nint l);
     [DllImport("user32.dll")] static extern int ShowWindow(nint h,int n);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int SetWindowTextW(nint h,string text);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int SetWindowTextW(nint h,string text);
     [DllImport("user32.dll")] static extern int DestroyWindow(nint h);
     [DllImport("user32.dll")] static extern int GetMessageW(out Msg m,nint h,uint min,uint max);
     [DllImport("user32.dll")] static extern int TranslateMessage(ref Msg m);
@@ -30,7 +30,7 @@ internal static class Probe
     [DllImport("user32.dll")] static extern int OpenClipboard(nint h);
     [DllImport("user32.dll")] static extern int CloseClipboard();
     [DllImport("user32.dll")] static extern nint GetClipboardData(uint f);
-    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern nint GetModuleHandleW(string? s);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern nint GetModuleHandleW(string? s);
     [DllImport("kernel32.dll")] static extern nint GlobalLock(nint h);
     [DllImport("kernel32.dll")] static extern int GlobalUnlock(nint h);
     [DllImport("kernel32.dll")] static extern nuint GlobalSize(nint h);
@@ -59,7 +59,7 @@ internal static class Probe
     {
         GetWindowThreadProcessId(GetClipboardOwner(),out uint pid);
         if(pid!=owner||OpenClipboard(h)==0)return;
-        try{nint mem=GetClipboardData(13);if(mem==0)return;nuint n=GlobalSize(mem)/2;if(n==0||n>8192)return;
+        try{GetWindowThreadProcessId(GetClipboardOwner(),out pid);if(pid!=owner)return;nint mem=GetClipboardData(13);if(mem==0)return;nuint n=GlobalSize(mem)/2;if(n==0||n>8192)return;
             nint p=GlobalLock(mem);if(p==0)return;
             try{int len=0;while(len<(int)n&&Marshal.ReadInt16(p,len*2)!=0)len++;if(len==(int)n)return;
                 string? value=Marshal.PtrToStringUni(p,len);
