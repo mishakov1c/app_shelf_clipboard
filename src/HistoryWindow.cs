@@ -37,7 +37,9 @@ internal sealed class HistoryWindow : Window
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto};
     private readonly Image image=new(){Stretch=Stretch.Uniform,MaxHeight=1600};
     private readonly ScrollViewer imageScroll=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-    private readonly Button pin=new(),favorite=new(),delete=new(),saveImage=new(),togglePreview=new(),clear=new(),clearAll=new();
+    private readonly Button pin=new(),favorite=new(),delete=new(),saveImage=new(),togglePreview=new(),recording=new(),historyMenu=new();
+    private readonly MenuItem clear=new(),clearAll=new();
+    private readonly Func<bool> recordingReady;
     private readonly DispatcherTimer debounce=new(){Interval=TimeSpan.FromMilliseconds(350)},refresh=new(){Interval=TimeSpan.FromSeconds(1)};
     private CancellationTokenSource? listWork,previewWork;
     private IReadOnlyList<ClipPart>? selectedParts;
@@ -51,9 +53,9 @@ internal sealed class HistoryWindow : Window
     private sealed record Item(HistoryEntry Entry,string Summary,string Kind,string Time,string Source,string Marks){public override string ToString()=>Summary;}
     private sealed record FormatOption(ClipPart Part,string Label){public override string ToString()=>Label;}
     private static void Id(FrameworkElement c,string id)=>System.Windows.Automation.AutomationProperties.SetAutomationId(c,id);
-    internal HistoryWindow(string directory,bool english,Func<string> monitorStatus,Func<long> revision,Func<long> monitorCount,Action<Action<HistoryStore>> mutateHistory)
+    internal HistoryWindow(string directory,bool english,Func<string> monitorStatus,Func<long> revision,Func<long> monitorCount,Action<Action<HistoryStore>> mutateHistory,Func<bool> recordingReady,Action toggleRecording,Action openSettings)
     {
-        this.directory=directory;this.english=english;this.monitorStatus=monitorStatus;this.revision=revision;this.monitorCount=monitorCount;this.mutateHistory=mutateHistory;
+        this.directory=directory;this.english=english;this.monitorStatus=monitorStatus;this.revision=revision;this.monitorCount=monitorCount;this.mutateHistory=mutateHistory;this.recordingReady=recordingReady;
         Title=T("AppShelf — Буфер обмена","AppShelf — Clipboard");
         Width=1000;Height=650;MinWidth=550;MinHeight=420;WindowStartupLocation=WindowStartupLocation.CenterScreen;
         PluginAppearance.Apply(this);PluginAppearance.Remember(this,directory,"history");
@@ -62,6 +64,12 @@ internal sealed class HistoryWindow : Window
         top.Children.Add(new TextBlock{Text=T("История буфера обмена","Clipboard history"),FontSize=23,Margin=new Thickness(0,0,0,6)});
         top.Children.Add(new TextBlock{Text=T("Разработка 0.3.0. Запись только после явного включения; история не зашифрована.",
             "Development 0.3.0. Recording requires explicit consent; history is not encrypted."),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
+        var controls=new WrapPanel{Margin=new Thickness(0,0,0,8)};top.Children.Add(controls);
+        Id(recording,"HistoryRecording");recording.Click+=(_,_)=>{toggleRecording();UpdateStatus();};controls.Children.Add(recording);
+        var settingsButton=new Button{Content=T("Настройки","Settings"),Margin=new Thickness(6,0,0,0)};Id(settingsButton,"HistorySettings");settingsButton.Click+=(_,_)=>openSettings();controls.Children.Add(settingsButton);
+        historyMenu.Content=T("История ▾","History ▾");historyMenu.Margin=new Thickness(6,0,0,0);Id(historyMenu,"HistoryActions");controls.Children.Add(historyMenu);
+        var menu=new ContextMenu();menu.Items.Add(clear);menu.Items.Add(clearAll);historyMenu.ContextMenu=menu;
+        historyMenu.Click+=(_,_)=>{menu.PlacementTarget=historyMenu;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;menu.IsOpen=true;};
         var filters=new WrapPanel{Margin=new Thickness(0,0,0,8)};top.Children.Add(filters);
         Id(search,"HistorySearch");search.ToolTip=T("Поиск по содержимому и источнику","Search content and source");
         var searchBox=new StackPanel();searchBox.Children.Add(new TextBlock{Text=T("Поиск в истории","Search history"),Foreground=PluginAppearance.Brush("#A7B8CD"),FontSize=11});searchBox.Children.Add(search);filters.Children.Add(searchBox);
@@ -75,9 +83,9 @@ internal sealed class HistoryWindow : Window
         togglePreview.Content=T("Скрыть просмотр","Hide preview");togglePreview.Click+=(_,_)=>TogglePreview();
         filters.Children.Add(togglePreview);togglePreview.Margin=new Thickness(8,0,0,0);
         var bottom=new WrapPanel{Margin=new Thickness(0,8,0,0)};DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);
-        foreach(var b in new[]{pin,favorite,delete,saveImage,clear,clearAll}){b.Padding=new Thickness(8,4,8,4);b.Margin=new Thickness(0,0,6,4);bottom.Children.Add(b);}
+        foreach(var b in new[]{pin,favorite,delete,saveImage}){b.Padding=new Thickness(8,4,8,4);b.Margin=new Thickness(0,0,6,4);bottom.Children.Add(b);}
         pin.Content=T("Закрепить","Pin");favorite.Content=T("В избранное","Favorite");delete.Content=T("Удалить","Delete");
-        clear.Content=T("Очистить незакреплённые","Clear unpinned");clearAll.Content=T("Очистить всё","Clear all");saveImage.Content=T("Сохранить PNG","Save PNG");
+        clear.Header=T("Очистить незакреплённые","Clear unpinned");clearAll.Header=T("Очистить всё","Clear all");saveImage.Content=T("Сохранить PNG","Save PNG");
         Id(pin,"HistoryPin");Id(favorite,"HistoryFavorite");Id(delete,"HistoryDelete");Id(clear,"HistoryClear");Id(clearAll,"HistoryClearAll");Id(saveImage,"HistorySaveImage");
         pin.Click+=async (_,_)=>{if(list.SelectedItem is Item i)await Mutate(s=>s.SetFlag(i.Entry.Key,true,!i.Entry.Pinned));};
         favorite.Click+=async (_,_)=>{if(list.SelectedItem is Item i)await Mutate(s=>s.SetFlag(i.Entry.Key,false,!i.Entry.Favorite));};
@@ -195,7 +203,10 @@ internal sealed class HistoryWindow : Window
     private void Schedule(){if(closed)return;listWork?.Cancel();debounce.Stop();debounce.Start();}
     private void UpdateStatus()
     {
-        string label=monitorStatus() switch{"on"=>T("Запись включена","Recording on"),"starting"=>T("Запуск","Starting"),
+        string state=monitorStatus();
+        recording.IsEnabled=recordingReady()&&state!="stopping";
+        recording.Content=state is "on" or "starting"?T("Остановить запись","Stop recording"):T("Включить тестовую запись","Enable test recording");
+        string label=state switch{"on"=>T("Запись включена","Recording on"),"starting"=>T("Запуск","Starting"),
             "stopping"=>T("Остановка","Stopping"),"error"=>T("Ошибка записи","Recording error"),_=>T("Запись выключена","Recording off")};
         string value=label+" · "+T("Показано: ","Shown: ")+list.Items.Count+(busy?" · "+T("Обработка…","Working…"):"");
         empty.Visibility=list.Items.Count==0?Visibility.Visible:Visibility.Collapsed;
@@ -284,7 +295,7 @@ internal sealed class HistoryWindow : Window
             else
             {
                 string? value=await Task.Run(()=>HistoryContent.Text(part));
-                if(closed||!previewVisible||!ReferenceEquals(formats.SelectedItem,option))return;
+                if(closed||cts.IsCancellationRequested||!previewVisible||!ReferenceEquals(formats.SelectedItem,option))return;
                 text.Text=value??"";
             }
         }
@@ -312,7 +323,7 @@ internal sealed class HistoryWindow : Window
     {
         var item=list.SelectedItem as Item;
         pin.IsEnabled=favorite.IsEnabled=delete.IsEnabled=!busy&&item!=null;
-        clear.IsEnabled=clearAll.IsEnabled=!busy&&File.Exists(Db);
+        clear.IsEnabled=clearAll.IsEnabled=historyMenu.IsEnabled=!busy&&File.Exists(Db)&&monitorCount()>0;
         pin.Content=item?.Entry.Pinned==true?T("Открепить","Unpin"):T("Закрепить","Pin");
         favorite.Content=item?.Entry.Favorite==true?T("Из избранного","Unfavorite"):T("В избранное","Favorite");
         saveImage.IsEnabled=!busy&&previewVisible&&bitmap!=null;

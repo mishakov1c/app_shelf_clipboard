@@ -545,7 +545,17 @@ internal static class CaptureTests
     }
     private static async Task ConfirmAction(string id,bool yes)
     {
-        await ManagerClick(id);
+        if(id is "HistoryClear" or "HistoryClearAll")
+        {
+            await ManagerClick("HistoryActions");
+            await WaitCondition(()=>{
+                var command=AutomationElement.RootElement.FindFirst(TreeScope.Descendants,new AndCondition(
+                    new PropertyCondition(AutomationElement.ProcessIdProperty,child!.Id),new PropertyCondition(AutomationElement.AutomationIdProperty,id)));
+                if(command==null||!command.Current.IsEnabled||command.Current.IsOffscreen)return false;
+                ((InvokePattern)command.GetCurrentPattern(InvokePattern.Pattern)).Invoke();return true;
+            },"history actions menu "+id);
+        }
+        else await ManagerClick(id);
         await WaitCondition(()=>{
             // Restrict lookup to the plugin process, not an unrelated desktop dialog.
             var button=AutomationElement.RootElement.FindFirst(TreeScope.Descendants,new AndCondition(
@@ -609,6 +619,9 @@ internal static class CaptureTests
         await ConfirmAction("HistoryClearAll",true);await WaitRemoval(new[]{pinned},Array.Empty<Row>(),"clear all");await Shown(0);
         Log("clear all including pinned via UI","PASS");
         await WaitUi("Recording on · Entries: 0");Log("settings count reflects manager deletion","PASS");
+        await ManagerClick("HistoryRecording");await Shown(0,false);await WaitUi("Recording off · Entries: 0");
+        await ManagerClick("HistoryRecording");await Shown(0);await WaitUi("Recording on · Entries: 0");
+        Log("manager recording control synchronized with settings","PASS");
     }
     private static async Task Sample(string label)
     {

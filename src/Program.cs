@@ -105,6 +105,12 @@ internal sealed class PluginSession(Application app)
         finally { _ = app.Dispatcher.BeginInvoke(new Action(() => { retention?.Stop(); monitor?.Dispose(); app.Shutdown(); })); }
     }
 
+    private void ToggleRecording()
+    {
+        if(monitor?.Ready!=true)return;
+        if(monitor.Status is "starting" or "on"){monitor.Stop();return;}
+        if(monitor.Status!="stopping")monitor.Start(sessionExclusions.ToArray());
+    }
     private void Show(bool isHistory)
     {
         Window? existing = isHistory ? history : settings;
@@ -117,7 +123,7 @@ internal sealed class PluginSession(Application app)
         if (isHistory)
         {
             if(dataDirectory==null)return;
-            var manager=new HistoryWindow(dataDirectory,english,()=>monitor?.Status??"off",()=>monitor?.Revision??0,()=>monitor?.Count??0,action=>{if(monitor==null)throw new InvalidOperationException();monitor.Mutate(action);});
+            var manager=new HistoryWindow(dataDirectory,english,()=>monitor?.Status??"off",()=>monitor?.Revision??0,()=>monitor?.Count??0,action=>{if(monitor==null)throw new InvalidOperationException();monitor.Mutate(action);},()=>monitor?.Ready==true,ToggleRecording,()=>Show(false));
             history=manager;manager.Closed+=(_,_)=>history=null;manager.Show();manager.Activate();return;
         }
         var window = new Window
@@ -135,12 +141,7 @@ internal sealed class PluginSession(Application app)
         Heading(T("Общие","General"));
         var status=new TextBlock{Margin=new Thickness(0,0,0,10),TextWrapping=TextWrapping.Wrap};panel.Children.Add(status);
         var toggle=new Button{HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,6)};
-        toggle.Click+=(_,_)=>{
-            if(monitor?.Ready!=true)return;
-            if(monitor.Status is "starting" or "on"){monitor.Stop();return;}
-            if(monitor.Status=="stopping")return;
-            monitor.Start(sessionExclusions.ToArray());
-        };
+        toggle.Click+=(_,_)=>ToggleRecording();
         panel.Children.Add(toggle);
         Heading(T("Хранение истории","History storage"));
         Note(T("До 5000 записей · 30 дней · 20 МиБ на запись. Закреплённые записи не удаляются по сроку хранения.",

@@ -13,6 +13,7 @@ internal static class PluginAppearance
     internal static void Apply(Window window)
     {
         window.Background=Brush("#111827");window.Foreground=Brush("#F1F5F9");window.FontFamily=new FontFamily("Segoe UI");window.FontSize=13;
+        window.Icon=System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Assets/clipboard.ico",UriKind.Absolute));
         // The dictionary is static application code, not clipboard or user-provided XAML.
         window.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Parse("""
             <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -69,9 +70,68 @@ internal static class PluginAppearance
                 <Setter Property="Foreground" Value="#F1F5F9"/><Setter Property="Background" Value="#172334"/><Setter Property="Padding" Value="8,6"/>
                 <Style.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter Property="Background" Value="#345780"/></Trigger></Style.Triggers>
               </Style>
+              <Style x:Key="ScrollPage" TargetType="RepeatButton">
+                <Setter Property="Focusable" Value="False"/><Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value></Setter>
+              </Style>
+              <Style x:Key="ScrollThumb" TargetType="Thumb">
+                <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
+                  <Border x:Name="bar" Background="#536982" CornerRadius="4" Margin="2"/>
+                  <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bar" Property="Background" Value="#91ABC7"/></Trigger>
+                    <Trigger Property="IsDragging" Value="True"><Setter TargetName="bar" Property="Background" Value="#93C5FD"/></Trigger></ControlTemplate.Triggers>
+                </ControlTemplate></Setter.Value></Setter>
+              </Style>
+              <Style TargetType="ScrollBar">
+                <Setter Property="Background" Value="#172334"/><Setter Property="Width" Value="12"/><Setter Property="MinWidth" Value="12"/>
+                <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+                  <Border Background="{TemplateBinding Background}">
+                    <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                      <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
+                      <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" MinHeight="18"/></Track.Thumb>
+                      <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
+                    </Track>
+                  </Border>
+                </ControlTemplate></Setter.Value></Setter>
+                <Style.Triggers><Trigger Property="Orientation" Value="Horizontal">
+                  <Setter Property="Width" Value="Auto"/><Setter Property="MinWidth" Value="0"/><Setter Property="Height" Value="12"/>
+                  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+                    <Border Background="{TemplateBinding Background}">
+                      <Track x:Name="PART_Track" Orientation="Horizontal">
+                        <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageLeftCommand"/></Track.DecreaseRepeatButton>
+                        <Track.Thumb><Thumb Style="{StaticResource ScrollThumb}" MinWidth="18"/></Track.Thumb>
+                        <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageRightCommand"/></Track.IncreaseRepeatButton>
+                      </Track>
+                    </Border>
+                  </ControlTemplate></Setter.Value></Setter>
+                </Trigger></Style.Triggers>
+              </Style>
+              <Style TargetType="ContextMenu">
+                <Setter Property="Background" Value="#172334"/><Setter Property="Foreground" Value="#E7EDF6"/>
+                <Setter Property="BorderBrush" Value="#40536B"/><Setter Property="Padding" Value="4"/>
+                <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+                  <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                    <ItemsPresenter/>
+                  </Border>
+                </ControlTemplate></Setter.Value></Setter>
+              </Style>
+              <Style TargetType="MenuItem">
+                <Setter Property="Foreground" Value="#E7EDF6"/><Setter Property="Padding" Value="10,7"/>
+                <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+                  <Border x:Name="item" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="3"><ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/></Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="item" Property="Background" Value="#345780"/></Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="item" Property="Opacity" Value="0.4"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate></Setter.Value></Setter>
+              </Style>
               <Style TargetType="ListView">
                 <Setter Property="Background" Value="#111827"/><Setter Property="Foreground" Value="#F1F5F9"/><Setter Property="BorderThickness" Value="0"/>
                 <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+                <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListView">
+                  <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                    <ScrollViewer Focusable="False" CanContentScroll="True" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+                  </Border>
+                </ControlTemplate></Setter.Value></Setter>
               </Style>
               <Style TargetType="ListViewItem">
                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Foreground" Value="#F1F5F9"/>
