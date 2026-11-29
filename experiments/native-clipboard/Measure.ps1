@@ -53,9 +53,118 @@ function Receive($proc) {
     if($null -eq $line -or -not $line.StartsWith('OK ')){throw "Probe failed: $line"}
     return $line.Substring(3)
 }
+function WriteCommand($proc,[string]$cmd) {
+    # Bypass the StreamWriter encoding/preamble of Windows PowerShell.
+    if($cmd -cnotmatch '^[a-zA-Z0-9 -]+
+    if($actual -cne $expected){throw "Command $cmd returned $actual (expected $expected)"}
+}
+function Record($variant,$metric,$value,$unit) {
+    $entry=[pscustomobject]@{variant=$variant;metric=$metric;value=$value;unit=$unit}
+    $results.Add($entry)
+    Write-Host "$variant | $metric | $value $unit"
+}
+function Sample($proc,$variant,$state) {
+    Start-Sleep -Seconds 4
+    $proc.Refresh();$cpu0=$proc.TotalProcessorTime.TotalMilliseconds
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Seconds 12
+    $proc.Refresh()
+    Record $variant "$state working set" ([Math]::Round($proc.WorkingSet64/1MB,2)) 'MiB'
+    Record $variant "$state private bytes" ([Math]::Round($proc.PrivateMemorySize64/1MB,2)) 'MiB'
+    Record $variant "$state CPU one core" ([Math]::Round(100*($proc.TotalProcessorTime.TotalMilliseconds-$cpu0)/$sw.Elapsed.TotalMilliseconds,3)) '%'
+}
+function WaitCount($proc,[int]$n) {
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    do {
+      WriteCommand $proc 'count'
+      if((Receive $proc) -ceq "$n"){return}
+      Start-Sleep -Milliseconds 50
+    }while($sw.ElapsedMilliseconds -lt 8000)
+    throw "Capture did not reach $n"
+}
+function RunProbe($variant,$exe) {
+    $exe=[IO.Path]::GetFullPath($exe)
+    $env:APPSHELF_LAB_DB=Join-Path $root "$variant.sqlite"
+    $psi=New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName=$exe;$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
+    $psi.RedirectStandardInput=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
+    $p=$null
+    try{
+      $script:last=[SyntheticClipboard]::Write($hwnd,"APPSHELF-LAB-PREEXISTING")
+      $sw=[Diagnostics.Stopwatch]::StartNew()
+      $p=[Diagnostics.Process]::Start($psi)
+      $stderr=$p.StandardError.ReadToEndAsync()
+      if((Receive $p) -cne 'ready'){throw 'Probe startup'}
+      Record $variant 'startup to ready' $sw.ElapsedMilliseconds 'ms'
+      Record $variant 'EXE size' ([Math]::Round((Get-Item $exe).Length/1MB,3)) 'MiB'
+      Send $p 'ping' 'pong'
+      Send $p 'count' '0'
+      if(Test-Path $env:APPSHELF_LAB_DB){throw 'Database created before opt-in'}
+      Sample $p $variant 'off closed'
+      Send $p 'record' 'recording'
+      Start-Sleep -Milliseconds 350
+      Send $p 'count' '0'
+      $sw.Restart()
+      for($i=1;$i -le 12;$i++){
+        $script:last=[SyntheticClipboard]::Write($hwnd,"APPSHELF-LAB-$i")
+        WaitCount $p $i
+      }
+      Record $variant '12 actual clipboard captures' $sw.ElapsedMilliseconds 'ms'
+      Sample $p $variant 'on closed'
+      Send $p 'open' 'open'
+      Sample $p $variant 'on window'
+      Send $p 'stop' 'off'
+      $script:last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-STOPPED')
+      Start-Sleep -Milliseconds 350
+      Send $p 'count' '12'
+      $sw.Restart();Send $p 'seed' '5000'
+      Record $variant 'seed 5000' $sw.ElapsedMilliseconds 'ms'
+      Send $p 'count' '5000'
+      $sw.Restart();Send $p 'search unique-marker' '1'
+      Record $variant 'search one match' $sw.ElapsedMilliseconds 'ms'
+      $sw.Restart();Send $p 'search no-such-fixture' '0'
+      Record $variant 'search no match' $sw.ElapsedMilliseconds 'ms'
+      $sw.Restart();Send $p 'search synthetic-' '5000'
+      Record $variant 'search all 5000' $sw.ElapsedMilliseconds 'ms'
+      Sample $p $variant 'off window 5000'
+      Send $p 'close' 'closed'
+      Sample $p $variant 'off closed 5000'
+      Send $p 'quit' 'quit'
+      if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Probe shutdown failed'}
+      Record $variant 'acceptance' 1 'pass'
+    }finally{
+      if($p){if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};$p.Dispose()}
+    }
+}
+try {
+    $failed=$false
+    foreach($variant in @('rust','native-aot')){
+      try{
+        $exe=if($variant -eq 'rust'){$Rust}else{$Aot}
+        RunProbe $variant $exe
+      }catch{
+        $failed=$true
+        Record $variant 'acceptance' 0 'fail'
+        Write-Warning "$variant failed: $_"
+      }
+    }
+    if($failed){throw 'One or more native probes failed.'}
+} finally {
+    $results | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $reportPath 'native-results.json')
+    [SyntheticClipboard]::Clean($hwnd,$last)
+    $writer.Dispose()
+    Remove-Item Env:APPSHELF_LAB_OWNER -ErrorAction SilentlyContinue
+    Remove-Item Env:APPSHELF_LAB_DB -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $root -Recurse -Force
+}
+){throw 'Invalid lab command'}
+    $bytes=[Text.Encoding]::ASCII.GetBytes($cmd + [char]10)
+    $proc.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+    $proc.StandardInput.BaseStream.Flush()
+}
 function Send($proc,[string]$cmd,[string]$expected) {
-    $proc.StandardInput.WriteLine($cmd);$proc.StandardInput.Flush()
-    $actual=Receive $proc
+    WriteCommand $proc $cmd
+    try{$actual=Receive $proc}catch{throw "Command '$cmd' failed: $_"}
     if($actual -cne $expected){throw "Command $cmd returned $actual (expected $expected)"}
 }
 function Record($variant,$metric,$value,$unit) {

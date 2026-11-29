@@ -36,17 +36,21 @@ jobs:
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File experiments/native-clipboard/Measure.ps1 -Rust "$env:RUNNER_TEMP\native-probes\ClipboardRustProbe.exe" -Aot "$env:RUNNER_TEMP\native-probes\aot\ClipboardAotProbe.exe" -Report "$env:RUNNER_TEMP\native-lab-report"
           if ($LASTEXITCODE -ne 0) { throw 'Native benchmark failed' }
       - name: Build actual WPF reference (0.3.0)
+        id: wpf_build
+        if: ${{ !cancelled() }}
         shell: powershell
         run: |
           .\Build.ps1
           Copy-Item artifacts/ClipboardPlugin-0.3.0.asplugin "$env:RUNNER_TEMP\wpf-reference.zip"
           Expand-Archive "$env:RUNNER_TEMP\wpf-reference.zip" "$env:RUNNER_TEMP\wpf-reference"
       - name: Actual WPF reference idle and window measurements
+        if: ${{ !cancelled() && steps.wpf_build.outcome == 'success' }}
         shell: pwsh
         run: |
           dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\wpf-reference\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\wpf-reference-benchmark" --benchmark
           if ($LASTEXITCODE -ne 0) { throw 'WPF reference benchmark failed' }
       - name: Actual WPF reference 5000-row workload
+        if: ${{ !cancelled() && steps.wpf_build.outcome == 'success' }}
         shell: pwsh
         run: |
           dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\wpf-reference\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\wpf-reference-stress" --stress
