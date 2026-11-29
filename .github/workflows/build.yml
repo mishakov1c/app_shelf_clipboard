@@ -39,6 +39,18 @@ jobs:
         timeout-minutes: 3
         shell: powershell
         run: powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests\HostRuntime.ps1 -HostSourceDirectory host
+      - name: Active clipboard capture in isolated hosted desktop
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\clipboard-capture-report"
+          if ($LASTEXITCODE -ne 0) { throw "Desktop capture acceptance failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clipboard-capture-report
+          path: ${{ runner.temp }}/clipboard-capture-report/capture-report.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: clipboard-development-package
