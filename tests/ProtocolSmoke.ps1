@@ -1,4 +1,5 @@
-param([Parameter(Mandatory=$true)][string]$Exe, [switch]$Utf8ParentInput)
+param([Parameter(Mandatory=$true)][string]$Exe, [switch]$Utf8ParentInput,
+    [string]$SeedDatabase, [switch]$HelpersOnly)
 $ErrorActionPreference = 'Stop'
 $exePath = (Resolve-Path $Exe).Path
 function Read-Exact($stream, [int]$count) {
@@ -23,6 +24,20 @@ function Request($process, $request) {
     if ($len -lt 1 -or $len -gt 65536) { throw 'Invalid response length' }
     $response = [Text.Encoding]::UTF8.GetString((Read-Exact $output $len)) | ConvertFrom-Json
     if ($response.id -ne $request.id -or $response.apiVersion -ne 1) { throw 'Response envelope mismatch' }
+    $allowed = if ($request.method -eq 'hello') { @('apiVersion','id','ok','pluginId','pluginVersion','commands','error') } else { @('apiVersion','id','ok','error') }
+    foreach ($property in $response.PSObject.Properties.Name) {
+        if ($property -notin $allowed) { throw 'Unexpected IPC result field (value suppressed)' }
+    }
+    if ($request.method -eq 'hello') {
+        foreach ($command in $response.commands) {
+            foreach ($property in $command.PSObject.Properties.Name) {
+                if ($property -notin @('id','label')) { throw 'Unexpected IPC command field (value suppressed)' }
+            }
+        }
+    }
+    if (($response | ConvertTo-Json -Depth 8) -match 'SYNTHETIC_HISTORY_SENTINEL|synthetic pinned|synthetic expired') {
+        throw 'History leaked over IPC (content suppressed)'
+    }
     return $response
 }
 function Start-Plugin {
@@ -41,11 +56,19 @@ function Start-Plugin {
     } finally { [Console]::InputEncoding = $originalEncoding }
     return $p
 }
+if ($HelpersOnly) { return }
+. (Join-Path $PSScriptRoot 'AcceptanceHelpers.ps1')
+if ($SeedDatabase) { Test-HistoryFixture (Split-Path (Resolve-Path $SeedDatabase).Path -Parent) -Seed }
 foreach ($locale in @('ru-RU','en-US')) {
+    $data = Join-Path $env:LOCALAPPDATA ('Temp\opencode\ClipboardProtocol-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory $data | Out-Null
+    # Disable global shortcuts in this disposable profile; never synthesize keys or clipboard events.
+    [IO.File]::WriteAllText((Join-Path $data 'quick-hotkey.txt'), '0')
+    if ($SeedDatabase) { Copy-Item -LiteralPath $SeedDatabase -Destination (Join-Path $data 'history.sqlite3') }
+    for ($restart = 0; $restart -lt 2; $restart++) {
     $p = Start-Plugin
     try {
         $stderr = $p.StandardError.ReadToEndAsync()
-        $data = Join-Path ([IO.Path]::GetTempPath()) ('ClipboardPlugin-test-' + [Guid]::NewGuid().ToString('N'))
         $hello = Request $p @{apiVersion=1;id=1;method='hello';pluginId='mishakov1c.clipboard';pluginVersion='0.4.0';locale=$locale;dataDirectory=$data}
         if (-not $hello.ok -or $hello.pluginId -ne 'mishakov1c.clipboard' -or $hello.pluginVersion -ne '0.4.0' -or $hello.commands[0].id -ne 'open') { throw 'Hello failed' }
         if ($locale -eq 'en-US' -and $hello.commands[0].label -ne 'Clipboard history') { throw 'English locale missing' }
@@ -57,9 +80,14 @@ foreach ($locale in @('ru-RU','en-US')) {
         if (-not (Request $p @{apiVersion=1;id=5;method='shutdown'}).ok) { throw 'Shutdown failed' }
         if (-not $p.WaitForExit(5000)) { throw 'Plugin failed to exit' }
         if ($p.ExitCode -ne 0) { throw 'Plugin shutdown was not clean' }
-        if (Test-Path $data) { throw 'Background unexpectedly wrote data' }
+        if ($stderr.GetAwaiter().GetResult().Length -ne 0) { throw 'Unexpected stderr output (content suppressed)' }
+        Assert-AcceptanceFiles $data -History:([bool]$SeedDatabase)
+        if ($SeedDatabase) { Test-HistoryFixture $data }
         Write-Host "PASS $locale handshake, ping, background lifecycle (capture off), shutdown"
     } finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }; $p.Dispose() }
+    }
+    # Delete only this script's generated profile, after both restarts.
+    Remove-Item -LiteralPath $data -Recurse -Force
 }
 
 # No clipboard access: malformed frames/envelopes and host EOF must end the session.
@@ -88,6 +116,7 @@ foreach ($case in @('eof','zero','oversized','truncated','version','id','duplica
         $p.StandardInput.Close()
         if (-not $p.WaitForExit(5000)) { throw "Session did not end: $case" }
         if ($p.StandardOutput.BaseStream.ReadByte() -ne -1) { throw "Unexpected protocol output: $case" }
+        if ($stderr.GetAwaiter().GetResult().Length -ne 0) { throw "Unexpected stderr: $case (content suppressed)" }
         Write-Host "PASS session termination: $case"
     } finally { if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }; $p.Dispose() }
 }
