@@ -169,13 +169,13 @@ fn main()->iced::Result{
  let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let prefs=preferences(&path,settings,quick);
  iced::application(App::title,App::update,App::view).theme(App::theme)
   .window_size((prefs.width,prefs.height))
-  .subscription(move |_|iced::Subscription::batch([
+  .subscription(|_|iced::Subscription::batch([
    iced::time::every(Duration::from_secs(2)).map(|_|Message::Tick),
    iced::window::resize_events().map(|(_,s)|Message::Resized(s)),
-   iced::keyboard::on_key_press(move |key,_|match key{
+   iced::keyboard::on_key_press(|key,_|match key{
     iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)=>Some(Message::Close),
-    iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowDown) if quick=>Some(Message::Move(1)),
-    iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowUp) if quick=>Some(Message::Move(-1)),
+    iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowDown)=>Some(Message::Move(1)),
+    iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowUp)=>Some(Message::Move(-1)),
     _=>None
    })
   ]))

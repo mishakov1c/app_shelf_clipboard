@@ -1,15 +1,15 @@
 //! Lab-only clipboard restoration; no global keyboard injection.
-use super::{Hwnd,Part,registered,sequence,owner_pid,read_raw,trim_text,ClipboardGuard};
-use std::{ffi::c_void,ptr::null_mut};
+use super::{Hwnd,Part,registered,sequence,owner_pid,read_raw,ClipboardGuard,OpenClipboard,GlobalLock,GlobalUnlock,GetWindowThreadProcessId};
+use std::ptr::null_mut;
 #[link(name="user32")]extern "system"{
- fn OpenClipboard(h:Hwnd)->i32;fn EmptyClipboard()->i32;fn SetClipboardData(f:u32,h:Hwnd)->Hwnd;
- fn GetForegroundWindow()->Hwnd;fn GetWindowThreadProcessId(h:Hwnd,p:*mut u32)->u32;
+ fn EmptyClipboard()->i32;fn SetClipboardData(f:u32,h:Hwnd)->Hwnd;
+ fn GetForegroundWindow()->Hwnd;
  fn GetAncestor(h:Hwnd,flags:u32)->Hwnd;fn GetClassNameW(h:Hwnd,b:*mut u16,n:i32)->i32;
  fn GetGUIThreadInfo(tid:u32,info:*mut GuiInfo)->i32;
  fn SendMessageTimeoutW(h:Hwnd,m:u32,w:usize,l:isize,flags:u32,timeout:u32,result:*mut usize)->isize;
 }
 #[link(name="kernel32")]extern "system"{
- fn GlobalAlloc(flags:u32,n:usize)->Hwnd;fn GlobalLock(h:Hwnd)->*mut c_void;fn GlobalUnlock(h:Hwnd)->i32;fn GlobalFree(h:Hwnd)->Hwnd;
+ fn GlobalAlloc(flags:u32,n:usize)->Hwnd;fn GlobalFree(h:Hwnd)->Hwnd;
 }
 #[repr(C)]struct Rect{left:i32,top:i32,right:i32,bottom:i32}
 #[repr(C)]struct GuiInfo{size:u32,flags:u32,active:Hwnd,focus:Hwnd,capture:Hwnd,menu:Hwnd,move_size:Hwnd,caret:Hwnd,rect:Rect}
