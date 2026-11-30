@@ -104,6 +104,10 @@ public static class IntegratedWindow{
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern IntPtr GetFocus();
+ [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder s,int n);
+ public static string ClassName(IntPtr h){var b=new System.Text.StringBuilder(256);GetClassName(h,b,b.Capacity);return b.ToString();}
  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int mode);
  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
  [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
@@ -221,10 +225,26 @@ try{
   [void](Request 'labRestore' @{fixture='mixed';plain=$true});[void](Request 'labVerifyRestore' @{fixture='mixed';plain=$true})
   Start-Sleep -Milliseconds 350;WaitCount 1
   $field=[Windows.Forms.TextBox]::new();$field.Multiline=$true;$field.Dock='Fill';$writer.Controls.Add($field)
-  $writer.Text='AppShelf isolated paste target';$writer.Show();$writer.Activate();[void]$field.Focus()
-  [Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 100
+  $writer.Text='AppShelf isolated paste target';$writer.Show();$writer.Activate()
+  $targetReady=[Diagnostics.Stopwatch]::StartNew()
+  do{
+   [void][IntegratedWindow]::SetForegroundWindow($writer.Handle)
+   $writer.Activate();[void]$field.Focus();[Windows.Forms.Application]::DoEvents()
+   if([IntegratedWindow]::GetForegroundWindow() -eq $writer.Handle -and [IntegratedWindow]::GetFocus() -eq $field.Handle -and [IntegratedWindow]::GetAncestor($field.Handle,2) -eq $writer.Handle){break}
+   Start-Sleep -Milliseconds 50
+  }while($targetReady.ElapsedMilliseconds -lt 5000)
+  $targetClass=[IntegratedWindow]::ClassName($field.Handle)
+  Write-Host "Paste target readiness: foreground=$([IntegratedWindow]::GetForegroundWindow()) root=$($writer.Handle) focus=$([IntegratedWindow]::GetFocus()) field=$($field.Handle) class=$targetClass"
+  if([IntegratedWindow]::GetForegroundWindow() -ne $writer.Handle -or [IntegratedWindow]::GetFocus() -ne $field.Handle -or [IntegratedWindow]::GetAncestor($field.Handle,2) -ne $writer.Handle){throw 'Isolated test field not foreground/focused'}
+  Write-Host 'CASE reject non-EDIT target before clipboard modification'
+  $rejected=$false
+  try{[void](Request 'labPaste' @{fixture='mixed';plain=$false;target=$writer.Handle.ToInt64()})}catch{if($_.Exception.Message -match 'Paste target (not focused|class not allowed)'){$rejected=$true}else{throw}}
+  if(-not $rejected){throw 'Non-EDIT paste target accepted'}
+  [void](Request 'labVerifyRestore' @{fixture='mixed';plain=$true})
+  Write-Host 'CASE focused EDIT plain and rich paste'
   [void](Request 'labPaste' @{fixture='mixed';plain=$true;target=$field.Handle.ToInt64()})
   if($field.Text -ne 'APPSHELF-LAB-MIXED'){throw 'Pasted text mismatch'}
+  $field.SelectionStart=$field.TextLength;$field.SelectionLength=0
   [void](Request 'labPaste' @{fixture='mixed';plain=$false;target=$field.Handle.ToInt64()})
   if($field.Text -ne 'APPSHELF-LAB-MIXEDAPPSHELF-LAB-MIXED'){throw 'Rich restoration paste mismatch'}
   [void](Request 'labVerifyRestore' @{fixture='mixed';plain=$false})

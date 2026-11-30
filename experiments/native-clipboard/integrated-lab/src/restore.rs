@@ -72,20 +72,26 @@ pub fn ui_copy(parts:&[Part],plain:bool)->Result<(),String>{
 }
 // Only the explicit hosted test writer's currently focused standard EDIT control.
 // Never activate another application or synthesize input. UI integration is deferred.
-fn target_ok(target:usize,writer:u32)->bool{unsafe{
+fn validate_target(target:usize,writer:u32)->Result<(),String>{unsafe{
  let h=target as Hwnd;let mut p=0;let tid=GetWindowThreadProcessId(h,&mut p);
- if h.is_null()||p!=writer||tid==0||GetAncestor(h,2)!=GetForegroundWindow(){return false;}
+ if h.is_null()||p!=writer||tid==0{return Err("Paste target owner or handle changed".into());}
+ let root=GetAncestor(h,2);let foreground=GetForegroundWindow();
+ if root.is_null()||root!=foreground{return Err("Paste target not foreground".into());}
  let mut info:GuiInfo=std::mem::zeroed();info.size=std::mem::size_of::<GuiInfo>() as u32;
- if GetGUIThreadInfo(tid,&mut info)==0||info.focus!=h{return false;}
+ if GetGUIThreadInfo(tid,&mut info)==0{return Err("Paste target GUI thread unavailable".into());}
+ if info.focus!=h{return Err("Paste target not focused".into());}
  let mut class=[0u16;256];let n=GetClassNameW(h,class.as_mut_ptr(),class.len() as i32);
- if n<=0{return false;}let class=String::from_utf16_lossy(&class[..n as usize]);
- class.eq_ignore_ascii_case("Edit")||class.starts_with("WindowsForms10.EDIT.")
+ if n<=0{return Err("Paste target class unavailable".into());}
+ let class=String::from_utf16_lossy(&class[..n as usize]);
+ if !(class.eq_ignore_ascii_case("Edit")||class.starts_with("WindowsForms10.EDIT.")){return Err("Paste target class not allowed".into());}
+ Ok(())
 }}
 pub fn paste_test(parts:&[Part],plain:bool,window:usize,target:usize)->Result<(),String>{
  let writer=test_owner().ok_or("Test paste unavailable")?;
- if !target_ok(target,writer){return Err("Paste target changed".into());}
+ validate_target(target,writer)?;
  let seq=restore(parts,plain,window)?;
- if !target_ok(target,writer)||sequence()!=seq||owner_pid()!=std::process::id(){return Err("Paste target or clipboard changed".into());}
+ validate_target(target,writer)?;
+ if sequence()!=seq||owner_pid()!=std::process::id(){return Err("Paste clipboard changed".into());}
  let mut result=0usize;
  if unsafe{SendMessageTimeoutW(target as Hwnd,0x0302,0,0,3,1500,&mut result)}==0{return Err("Test paste failed".into());}
  Ok(())
