@@ -334,8 +334,44 @@ try{
   $sw=[Diagnostics.Stopwatch]::StartNew()
   do{[Windows.Forms.Application]::DoEvents();if($q.HasExited -and $field.Text -eq 'APPSHELF-LAB-MIXED'){break};Start-Sleep -Milliseconds 25}while($sw.ElapsedMilliseconds -lt 8000)
   if(-not $q.HasExited -or $field.Text -ne 'APPSHELF-LAB-MIXED'){throw 'Quick UI paste or close failed'}
-  $q.Dispose();WaitCount 1;[void](Request 'labHotkey' @{key=0})
+  $q.Dispose();WaitCount 1
   Record 'physical hotkey and quick UI paste to original EDIT' 1 'pass'
+  function OpenQuickFromField{
+   [void][IntegratedWindow]::SetForegroundWindow($writer.Handle);$writer.Activate();[void]$field.Focus();[Windows.Forms.Application]::DoEvents()
+   if([IntegratedWindow]::GetForegroundWindow() -ne $writer.Handle -or [IntegratedWindow]::GetFocus() -ne $field.Handle){throw 'Original test field not focused for negative case'}
+   [IntegratedWindow]::Chord(0x4A,$true)
+   $sw=[Diagnostics.Stopwatch]::StartNew();$quickId=0
+   do{[Windows.Forms.Application]::DoEvents();$quickId=(Request 'labStatus').quickPid;if($quickId -gt 0){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 8000)
+   if($quickId -le 0){throw 'Negative case quick did not open'}
+   $children.Add([int]$quickId);$proc=WaitWindow $quickId 'Clipboard — Quick access'
+   [void][IntegratedWindow]::SetForegroundWindow($proc.MainWindowHandle);Start-Sleep -Milliseconds 150
+   if([IntegratedWindow]::GetForegroundWindow() -ne $proc.MainWindowHandle){throw 'Negative case quick not focused'}
+   return $proc
+  }
+  function RejectQuick($proc){
+   [IntegratedWindow]::Chord(0x0D,$false)
+   $sw=[Diagnostics.Stopwatch]::StartNew()
+   do{[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 25}while($sw.ElapsedMilliseconds -lt 1200)
+   if($proc.HasExited -or $field.Text -ne '' -or $other.Text -ne ''){throw 'Unsafe quick paste accepted'}
+   [void][IntegratedWindow]::PostMessage($proc.MainWindowHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
+   if([IntegratedWindow]::WaitForSingleObject($proc.Handle,5000) -ne 0){throw 'Rejected quick did not close'};$proc.Dispose()
+   if((Request 'labStatus').quickPid -ne 0){throw 'Rejected quick child still active'}
+  }
+  $field.Clear();$other=[Windows.Forms.TextBox]::new();$other.Dock='Top';$writer.Controls.Add($other);$other.BringToFront()
+  $last=[SyntheticClipboard]::WriteFormat($hwnd,'mixed');Start-Sleep -Milliseconds 350;WaitCount 1
+  $q=OpenQuickFromField
+  $last=[SyntheticClipboard]::WriteFormat($hwnd,'mixed');Start-Sleep -Milliseconds 350;WaitCount 1
+  if([IntegratedWindow]::GetForegroundWindow() -ne $q.MainWindowHandle){throw 'Quick lost focus after synthetic clipboard change'}
+  RejectQuick $q
+  Record 'quick refuses changed clipboard sequence' 1 'pass'
+  $q=OpenQuickFromField
+  [void][IntegratedWindow]::SetForegroundWindow($writer.Handle);$writer.Activate();[void]$other.Focus();[Windows.Forms.Application]::DoEvents()
+  if([IntegratedWindow]::GetFocus() -ne $other.Handle){throw 'Alternate test field not focused'}
+  [void][IntegratedWindow]::SetForegroundWindow($q.MainWindowHandle);Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $q.MainWindowHandle){throw 'Quick lost foreground in changed focus case'}
+  RejectQuick $q
+  Record 'quick refuses changed focused EDIT' 1 'pass'
+  WaitCount 1;[void](Request 'labHotkey' @{key=0})
   [void](Request 'labStop')
   $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-RESTORE-CLEANUP')
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Restore host shutdown failed'}
