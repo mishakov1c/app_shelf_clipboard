@@ -145,7 +145,7 @@ public static class ClipboardHostTests
             var manifest = store.ReadInstalled(Id);
             Assert(manifest.ApiVersion == 1 && manifest.Version == Version &&
                 manifest.Capabilities.Length == 4 && manifest.BackupFiles == null, "Unexpected manifest");
-            if (Id == "mishakov1c.clipboard")
+            if (manifest.Id == "mishakov1c.clipboard")
                 Assert(manifest.Update != null && manifest.Update.Provider == "github" &&
                     manifest.Update.Repository == "mishakov1c/app_shelf_clipboard", "Missing canonical update source");
             int pid = 0; int[] finalChildren = new int[0];
