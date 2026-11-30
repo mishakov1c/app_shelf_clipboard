@@ -73,7 +73,7 @@ pub fn ui_copy(parts:&[Part],plain:bool)->Result<(),String>{
 // Only the explicit hosted test writer's currently focused standard EDIT control.
 // Never activate another application or synthesize input. UI integration is deferred.
 fn edit_class(class:&str)->bool{
- class.eq_ignore_ascii_case("Edit")||class.get(..19).is_some_and(|prefix|prefix.eq_ignore_ascii_case("WindowsForms10.Edit."))
+ class.eq_ignore_ascii_case("Edit")||class.get(.."WindowsForms10.Edit.".len()).is_some_and(|prefix|prefix.eq_ignore_ascii_case("WindowsForms10.Edit."))
 }
 fn validate_target(target:usize,writer:u32)->Result<(),String>{unsafe{
  let h=target as Hwnd;let mut p=0;let tid=GetWindowThreadProcessId(h,&mut p);
