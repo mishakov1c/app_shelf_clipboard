@@ -104,3 +104,46 @@ jobs:
           name: rust-stage2-report
           path: ${{ runner.temp }}/rust-stage2-report/native-results.json
           if-no-files-found: warn
+  rust-host-stage3:
+    if: github.ref == 'refs/heads/experiment/native-clipboard-benchmark'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Checkout pinned AppShelf API v1
+        uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/app_shelf
+          ref: ea7bd499a08ca3f9cfebed2c66d7d5c27c9c00d5
+          path: host
+          persist-credentials: false
+      - name: Build and unit test Rust host protocol
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain install failed' }
+          Push-Location experiments/native-clipboard/host-probe
+          try {
+            cargo +1.85.1 test --release
+            if ($LASTEXITCODE -ne 0) { throw 'Protocol unit tests failed' }
+            cargo +1.85.1 build --release --locked
+            if ($LASTEXITCODE -ne 0) { throw 'Host probe build failed' }
+          } finally { Pop-Location }
+      - name: Framed protocol positive and negative smoke tests
+        shell: powershell
+        run: |
+          .\experiments\native-clipboard\host-probe\ProtocolSmoke.ps1 -Exe experiments/native-clipboard/host-probe/target/release/clipboard_host_probe.exe -Utf8ParentInput
+      - name: Real AppShelf runtime integration
+        shell: powershell
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'rust-host-lab'
+          New-Item -ItemType Directory -Path "$root\bin" -Force | Out-Null
+          Copy-Item experiments/native-clipboard/host-probe/plugin.json "$root\plugin.json"
+          Copy-Item experiments/native-clipboard/host-probe/target/release/clipboard_host_probe.exe "$root\bin\clipboard_host_probe.exe"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $package = Join-Path $env:RUNNER_TEMP 'rust-host-lab.asplugin'
+          [IO.Compression.ZipFile]::CreateFromDirectory($root,$package)
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File experiments/native-clipboard/host-probe/HostRuntime.ps1 -HostSourceDirectory host -Package $package
+          if ($LASTEXITCODE -ne 0) { throw 'Host runtime integration failed' }
