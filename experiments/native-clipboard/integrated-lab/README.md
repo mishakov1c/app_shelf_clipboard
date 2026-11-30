@@ -75,3 +75,7 @@ Settings can request or reset a bounded in-memory snapshot through the existing 
 ### Dark-only visual style
 
 The Iced windows now use a fixed AppShelf-inspired dark navy palette. The obsolete light/dark toggle is removed; legacy saved theme preference is ignored and normalized to dark on save. Rounded 9 px buttons, inputs and pick lists; 12 px navy panels; selected rows have a subtle blue accent and border instead of flat gray. Existing window size/preview preferences and keyboard behavior remain. Visual workstation acceptance is still required.
+
+## Experimental distribution 0.1.1
+
+Session capture diagnostics and rounded dark-only interface, same candidate plugin ID and database path as 0.1.0. Capture behavior, privacy rules and storage schema remain unchanged. Install the new package manually over the existing Rust preview (do not uninstall or delete its data). Recording remains off after update/startup until explicit consent. The candidate manifest deliberately has no GitHub update source: current AppShelf selects canonical numeric tags by repository without filtering plugin ID, and this repository also publishes the separate C# plugin. A dedicated repository for the Rust release feed, or a separately accepted core channel-selector feature, is required before enabling online updates. Do not use the mixed C# feed.

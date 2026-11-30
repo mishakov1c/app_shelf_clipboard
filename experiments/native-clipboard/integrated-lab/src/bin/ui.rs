@@ -45,7 +45,7 @@ fn pick_style(t:&Theme,status:iced::widget::pick_list::Status)->iced::widget::pi
 }
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
-struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
+struct App{path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
 #[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
 impl App{
@@ -57,7 +57,7 @@ impl App{
  fn with_path(path:PathBuf,en:bool,settings:bool,quick:bool)->Self{
   let prefs=preferences(&path,settings,quick);
   let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
-  let mut a=Self{path,en,settings,quick,dark:true,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
+  let mut a=Self{path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
   a.check_revision();a.reload();a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
@@ -389,7 +389,7 @@ fn main()->iced::Result{
   send(&mut a,Message::AskClear(false));send(&mut a,Message::ConfirmEnter);assert_eq!(db.count().unwrap(),1);assert_eq!(a.selected_key(),Some(key));
   a.prefs.dark=false;send(&mut a,Message::TogglePreview);send(&mut a,Message::Resized(iced::Size::new(1000.0,700.0)));send(&mut a,Message::Tick);
   drop(a);let mut reopened=App::with_path(path.clone(),false,false,false);
-  assert!(reopened.dark&&!reopened.show_preview&&reopened.prefs.dark);assert_eq!(reopened.prefs.width,1000.0);assert_eq!(reopened.prefs.height,700.0);
+  assert!(!reopened.show_preview&&reopened.prefs.dark);assert_eq!(reopened.prefs.width,1000.0);assert_eq!(reopened.prefs.height,700.0);
   send(&mut reopened,Message::AskClear(true));send(&mut reopened,Message::ConfirmEnter);assert_eq!(db.count().unwrap(),0);
   drop(reopened);drop(db);std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
  }

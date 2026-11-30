@@ -250,7 +250,7 @@ try{
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
  if($CandidateOnly){
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.rustpreview';pluginVersion='0.1.0';locale='en-US';dataDirectory=$root})
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.rustpreview';pluginVersion='0.1.1';locale='en-US';dataDirectory=$root})
   [void](Request 'startBackground')
   $db=Join-Path $root 'history.sqlite'
   if(Test-Path $db){throw 'Candidate created DB without consent'}
@@ -272,7 +272,7 @@ try{
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.rustpreview';pluginVersion='0.1.0';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.rustpreview';pluginVersion='0.1.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 1;CloseUI $u
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate restart shutdown failed'}
