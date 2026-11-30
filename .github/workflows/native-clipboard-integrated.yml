@@ -1,7 +1,7 @@
 name: Experimental integrated Rust Iced plugin
 on:
   push:
-    branches: ['experiment/native-clipboard-benchmark']
+    branches: ['experiment/native-clipboard-benchmark', 'main']
     paths:
       - 'experiments/native-clipboard/integrated-lab/**'
       - '.github/workflows/native-clipboard-integrated.yml'
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   integrated:
-    if: github.ref == 'refs/heads/experiment/native-clipboard-benchmark'
+    if: github.ref == 'refs/heads/experiment/native-clipboard-benchmark' || github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -126,18 +126,18 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Candidate AppShelf lifecycle failed'}
           $releaseDir=Join-Path $env:RUNNER_TEMP 'rust-preview-release'
           New-Item -ItemType Directory -Path $releaseDir | Out-Null
-          $name='ClipboardRustPreview-0.1.1.asplugin'
+          $name='ClipboardPlugin-0.4.0.asplugin'
           $dest=Join-Path $releaseDir $name
           Copy-Item -LiteralPath $package -Destination $dest
           $hash=(Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
           if($hash -ne (Get-FileHash -Algorithm SHA256 $package).Hash.ToLowerInvariant()){throw 'Tested package copy differs'}
           "$hash  $name" | Set-Content -Encoding ascii (Join-Path $releaseDir 'SHA256SUMS.txt')
-          Copy-Item RELEASE-NOTES-0.1.1.md (Join-Path $releaseDir 'RELEASE-NOTES.md')
+          Copy-Item RELEASE-NOTES-0.4.0.md (Join-Path $releaseDir 'RELEASE-NOTES.md')
           Write-Host "Tested candidate SHA256: $hash"
       - name: Preserve tested preview package
         uses: actions/upload-artifact@v4
         with:
-          name: clipboard-rust-preview-0.1.1
+          name: clipboard-rust-0.4.0
           path: ${{ runner.temp }}/rust-preview-release/
           if-no-files-found: error
           retention-days: 30
@@ -148,27 +148,27 @@ jobs:
           path: ${{ runner.temp }}/integrated-report/
           if-no-files-found: warn
 
-  publish-preview-011:
+  publish-rust-040:
     # One explicitly authorized release commit only; no routine publication.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/experiment/native-clipboard-benchmark' && github.event.head_commit.message == 'Publish Clipboard Rust Preview 0.1.1 after acceptance'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Promote Rust ClipboardPlugin 0.4.0 after acceptance'
     needs: integrated
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
-      group: clipboard-rust-preview-011-publication
+      group: clipboard-rust-040-publication
       cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: clipboard-rust-preview-0.1.1
+          name: clipboard-rust-0.4.0
           path: release
       - name: Verify and publish only the tested candidate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: rust-preview-v0.1.1
+          TAG: v0.4.0
         run: |
           set -euo pipefail
           cd release
@@ -176,14 +176,15 @@ jobs:
           sha256sum --strict -c SHA256SUMS.txt
           python3 - <<'PY'
           import json, zipfile
-          with zipfile.ZipFile("ClipboardRustPreview-0.1.1.asplugin") as z:
+          with zipfile.ZipFile("ClipboardPlugin-0.4.0.asplugin") as z:
               assert sorted(z.namelist()) == sorted(["plugin.json", "bin/clipboard_integrated_host.exe", "bin/clipboard_integrated_ui.exe"])
               assert z.testzip() is None
               m = json.loads(z.read("plugin.json"))
-              assert m["id"] == "mishakov1c.clipboard.rustpreview"
-              assert m["version"] == "0.1.1" and m["apiVersion"] == 1
+              assert m["id"] == "mishakov1c.clipboard"
+              assert m["version"] == "0.4.0" and m["apiVersion"] == 1
               assert m["entryPoint"] == "bin/clipboard_integrated_host.exe"
               assert not m.get("backupFiles")
+              assert m["update"] == {"provider":"github","repository":"mishakov1c/app_shelf_clipboard"}
           PY
           # Refuse to replace any existing release or tag, including a draft.
           existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
@@ -191,9 +192,9 @@ jobs:
           refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')
           if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then echo "Tag already exists"; exit 1; fi
           printf '\nSource commit: %s\n\nCI: https://github.com/%s/actions/runs/%s\n' "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> RELEASE-NOTES.md
-          gh release create "$TAG" ClipboardRustPreview-0.1.1.asplugin SHA256SUMS.txt \
+          gh release create "$TAG" ClipboardPlugin-0.4.0.asplugin SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false \
-            --title "Clipboard Rust Preview 0.1.1 (experimental)" --notes-file RELEASE-NOTES.md
+            --title "ClipboardPlugin 0.4.0 — Rust" --notes-file RELEASE-NOTES.md
           mkdir verify
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verify
           cmp SHA256SUMS.txt verify/SHA256SUMS.txt

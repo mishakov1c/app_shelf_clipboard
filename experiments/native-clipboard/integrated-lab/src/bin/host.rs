@@ -289,14 +289,16 @@ fn main(){
     if seq!=last_sequence{
      last_sequence=seq;
      if let Some(s)=&mut store{
-      let pid=if storage::CANDIDATE{storage::owner_pid()}else{owner.unwrap_or(0)};
-      // Bounded retry only for a busy clipboard; never process a different sequence.
-      for attempt in 0..5{
-       match storage::capture(dispatcher,pid,seq,s,general,&policy){
-        Ok(storage::diagnostics::Outcome::Busy) if attempt<4=>{thread::sleep(Duration::from_millis(20));},
-        Ok(outcome)=>{diagnostics.add(outcome);break;},
-        Err(_)=>{diagnostics.add(storage::diagnostics::Outcome::StorageError);RemoveClipboardFormatListener(dispatcher);recording=false;capture_error=true;break;}
-       }
+      // Retry a fresh, independently privacy-checked snapshot when delayed
+      // rendering or another writer changes the sequence. Never reuse parts.
+      match storage::diagnostics::retry_capture(&mut diagnostics,||{
+       let seq=storage::clipboard_sequence();
+       let pid=if storage::CANDIDATE{storage::owner_pid()}else{owner.unwrap_or(0)};
+       last_sequence=seq;
+       storage::capture(dispatcher,pid,seq,s,general,&policy)
+      },||thread::sleep(Duration::from_millis(20))){
+       Ok(outcome)=>diagnostics.add(outcome),
+       Err(_)=>{diagnostics.add(storage::diagnostics::Outcome::StorageError);RemoveClipboardFormatListener(dispatcher);recording=false;capture_error=true;}
       }
      }
     }else{diagnostics.add(storage::diagnostics::Outcome::SameSequence);}

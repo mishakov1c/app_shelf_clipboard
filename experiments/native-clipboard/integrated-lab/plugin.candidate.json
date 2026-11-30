@@ -1,16 +1,20 @@
 {
   "schemaVersion": 1,
   "apiVersion": 1,
-  "id": "mishakov1c.clipboard.rustpreview",
-  "name": "Clipboard Rust Preview",
-  "version": "0.1.1",
+  "id": "mishakov1c.clipboard",
+  "name": "ClipboardPlugin",
+  "version": "0.4.0",
   "entryPoint": "bin/clipboard_integrated_host.exe",
-  "description": "Experimental local clipboard history. Explicit recording consent per session; history is not encrypted.",
+  "description": "Local clipboard history manager (Rust; explicit session recording consent; unencrypted history).",
   "publisher": "mishakov1c",
   "capabilities": [
     "command",
     "window",
     "settings",
     "background"
-  ]
+  ],
+  "update": {
+    "provider": "github",
+    "repository": "mishakov1c/app_shelf_clipboard"
+  }
 }

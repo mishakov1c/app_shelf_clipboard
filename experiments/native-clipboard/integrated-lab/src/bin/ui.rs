@@ -263,6 +263,8 @@ impl App{
     if let Some(d)=&self.diagnostics{
      body=body.push(text(format!("{}: {}",self.t("Всего результатов","Total outcomes"),d.total())));
      for o in storage::diagnostics::Outcome::ALL{body=body.push(text(format!("{}: {}",self.outcome_label(o),d.counts[o as usize])).size(13));}
+     body=body.push(text(format!("{}: {}",self.t("Повторы после изменения буфера","Retries after clipboard change"),d.changed_retries)).size(13));
+     body=body.push(text(format!("{}: {}",self.t("Успешно восстановлено после изменения","Recovered after clipboard change"),d.recovered_after_change)).size(13));
      body=body.push(text(self.t("Последние события (сначала новые)","Recent events (newest first)")).size(15));
      for e in d.recent.iter().rev(){body=body.push(text(format!("{} {} — {}",(storage::storage::now_ms().saturating_sub(e.at)/1000).max(0),self.t("сек. назад","sec ago"),self.outcome_label(e.outcome))).size(12));}
     }

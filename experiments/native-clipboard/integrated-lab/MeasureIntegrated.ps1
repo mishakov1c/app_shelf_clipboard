@@ -88,6 +88,35 @@ public static class SyntheticClipboard {
    return GetClipboardSequenceNumber();
   }finally{foreach(IntPtr mem in handles)if(mem!=IntPtr.Zero)GlobalFree(mem);}
  }
+ // Hosted synthetic test only. Subclass our own writer to respond to WM_RENDERFORMAT.
+ [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate IntPtr WindowProc(IntPtr h,uint msg,IntPtr w,IntPtr l);
+ [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW",SetLastError=true)] static extern IntPtr SetWindowLongPtr(IntPtr h,int index,IntPtr ptr);
+ [DllImport("user32.dll",EntryPoint="CallWindowProcW")] static extern IntPtr CallWindowProc(IntPtr proc,IntPtr h,uint msg,IntPtr w,IntPtr l);
+ static readonly WindowProc renderProc=RenderMessage;
+ static IntPtr previousProc=IntPtr.Zero;
+ public static int Rendered{get;private set;}
+ static IntPtr RenderMessage(IntPtr h,uint msg,IntPtr w,IntPtr l){
+  if(msg==0x0305 && unchecked((uint)w.ToInt64())==Format("PNG")){
+   byte[] bytes=Png();IntPtr mem=GlobalAlloc(0x42,(UIntPtr)bytes.Length);
+   if(mem==IntPtr.Zero)return IntPtr.Zero;
+   IntPtr p=GlobalLock(mem);if(p==IntPtr.Zero){GlobalFree(mem);return IntPtr.Zero;}
+   try{Marshal.Copy(bytes,0,p,bytes.Length);}finally{GlobalUnlock(mem);}
+   if(SetClipboardData(Format("PNG"),mem)==IntPtr.Zero)GlobalFree(mem);else Rendered++;
+   return IntPtr.Zero;
+  }
+  return CallWindowProc(previousProc,h,msg,w,l);
+ }
+ public static uint BeginDelayedPng(IntPtr h){
+  if(previousProc!=IntPtr.Zero)throw new Exception("already subclassed");
+  Rendered=0;previousProc=SetWindowLongPtr(h,-4,Marshal.GetFunctionPointerForDelegate(renderProc));
+  if(previousProc==IntPtr.Zero)throw new Exception("subclass");
+  if(!OpenClipboard(h))throw new Exception("clipboard busy");
+  try{if(!EmptyClipboard())throw new Exception("empty");SetClipboardData(Format("PNG"),IntPtr.Zero);}finally{CloseClipboard();}
+  return GetClipboardSequenceNumber();
+ }
+ public static void EndDelayedPng(IntPtr h){
+  if(previousProc!=IntPtr.Zero){SetWindowLongPtr(h,-4,previousProc);previousProc=IntPtr.Zero;}
+ }
  public static void Clean(IntPtr h,uint seq) {
   if(seq==0||GetClipboardOwner()!=h||GetClipboardSequenceNumber()!=seq||!OpenClipboard(h))return;
   try{if(GetClipboardOwner()==h&&GetClipboardSequenceNumber()==seq)EmptyClipboard();}finally{CloseClipboard();}
@@ -147,13 +176,13 @@ public static class IntegratedWindow{
 $reportPath=[IO.Path]::GetFullPath($Report);New-Item -ItemType Directory -Force $reportPath|Out-Null
 $root=Join-Path $env:RUNNER_TEMP ('iced-lab-'+[Guid]::NewGuid().ToString('N'))
 $cleanupRoot=$root
-if($CandidateOnly){$root=Join-Path $root 'Plugins/Data/mishakov1c.clipboard.rustpreview';New-Item -ItemType Directory -Force $root|Out-Null}
+if($CandidateOnly){$root=Join-Path $root 'Plugins/Data/mishakov1c.clipboard';New-Item -ItemType Directory -Force $root|Out-Null}
 $writer=New-Object Windows.Forms.Form;$hwnd=$writer.Handle;$last=[uint32]0
 $env:APPSHELF_LAB_OWNER="$PID";if($GeneralOnly){$env:APPSHELF_LAB_GENERAL="1"}else{Remove-Item Env:APPSHELF_LAB_GENERAL -ErrorAction SilentlyContinue};$results=[Collections.Generic.List[object]]::new();$script:id=0;$p=$null;$children=[Collections.Generic.List[int]]::new()
 function Record($metric,$value,$unit){$results.Add([pscustomobject]@{metric=$metric;value=$value;unit=$unit});Write-Host "$metric | $value $unit"}
 function ReadExact($s,[int]$n,[int]$timeout=15000){
  $b=[byte[]]::new($n);$offset=0
- while($offset -lt $n){$t=$s.ReadAsync($b,$offset,$n-$offset);if($RestoreOnly){$sw=[Diagnostics.Stopwatch]::StartNew();while(-not $t.IsCompleted -and $sw.ElapsedMilliseconds -lt $timeout){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 10};if(-not $t.IsCompleted){throw 'IPC timeout'}}elseif(-not $t.Wait($timeout)){throw 'IPC timeout'};$got=$t.Result;if($got -eq 0){throw 'IPC EOF'};$offset+=$got}
+ while($offset -lt $n){$t=$s.ReadAsync($b,$offset,$n-$offset);if($RestoreOnly -or $FormatsOnly){$sw=[Diagnostics.Stopwatch]::StartNew();while(-not $t.IsCompleted -and $sw.ElapsedMilliseconds -lt $timeout){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 10};if(-not $t.IsCompleted){throw 'IPC timeout'}}elseif(-not $t.Wait($timeout)){throw 'IPC timeout'};$got=$t.Result;if($got -eq 0){throw 'IPC EOF'};$offset+=$got}
  return ,$b
 }
 function Request([string]$method,$extra=@{},[int]$timeout=15000){
@@ -184,7 +213,7 @@ function ActivateWriter{
  }while($sw.ElapsedMilliseconds -lt 5000)
  throw "Synthetic writer foreground unavailable: expected=$($writer.Handle), actual=$([IntegratedWindow]::GetForegroundWindow())"
 }
-function WaitCount([int]$expected){$s=[Diagnostics.Stopwatch]::StartNew();do{if((Request 'labCount').count -eq $expected){return};Start-Sleep -Milliseconds 50}while($s.ElapsedMilliseconds -lt 8000);throw "Expected $expected captures"}
+function WaitCount([int]$expected){$s=[Diagnostics.Stopwatch]::StartNew();do{if($FormatsOnly){[Windows.Forms.Application]::DoEvents()};if((Request 'labCount').count -eq $expected){return};Start-Sleep -Milliseconds 50}while($s.ElapsedMilliseconds -lt 8000);throw "Expected $expected captures"}
 function WaitWindow([int]$child,[string]$title){
  $s=[Diagnostics.Stopwatch]::StartNew();$u=[Diagnostics.Process]::GetProcessById($child)
  # Keep a process handle open across exit, including for a process launched by the host.
@@ -250,7 +279,7 @@ try{
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
  if($CandidateOnly){
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.rustpreview';pluginVersion='0.1.1';locale='en-US';dataDirectory=$root})
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.0';locale='en-US';dataDirectory=$root})
   [void](Request 'startBackground')
   $db=Join-Path $root 'history.sqlite'
   if(Test-Path $db){throw 'Candidate created DB without consent'}
@@ -272,7 +301,7 @@ try{
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.rustpreview';pluginVersion='0.1.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.0';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 1;CloseUI $u
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate restart shutdown failed'}
@@ -541,7 +570,18 @@ try{
   [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 0
   $n=0
   foreach($kind in @('unicode','html','rtf','png','dib','dibv5','files','mixed')){
-   Write-Host "CASE format $kind";$last=[SyntheticClipboard]::WriteFormat($hwnd,$kind);$n++;WaitCount $n
+   Write-Host "CASE format $kind";$n++
+   if($kind -eq 'png'){
+    ActivateWriter
+    try{
+     $last=[SyntheticClipboard]::BeginDelayedPng($hwnd)
+     WaitCount $n
+     if([SyntheticClipboard]::Rendered -lt 1){throw 'Delayed PNG was not rendered'}
+     Record 'actual delayed PNG render and capture' 1 'pass'
+     $last=[SyntheticClipboard]::WriteFormat($hwnd,'png')
+     Start-Sleep -Milliseconds 350;WaitCount $n
+    }finally{[SyntheticClipboard]::EndDelayedPng($hwnd)}
+   }else{$last=[SyntheticClipboard]::WriteFormat($hwnd,$kind);WaitCount $n}
    Record "capture $kind" $n 'pass'
   }
   [void](Request 'labVerifyFormats')
