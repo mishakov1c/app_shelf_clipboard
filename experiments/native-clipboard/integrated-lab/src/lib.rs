@@ -1,6 +1,7 @@
 // Extracted from the verified Stage 2 engine. CI-only synthetic data.
 use std::{ffi::c_void,path::Path};
 pub mod storage;
+pub mod preview;
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
 #[link(name="user32")] extern "system" {
@@ -77,8 +78,24 @@ fn trim_text(raw:&[u8],wide:bool)->Option<Vec<u8>>{
 // GlobalSize can exceed the requested allocation. Retain only the verified fixture,
 // and reject any nonzero trailing data rather than silently retaining unknown bytes.
 fn exact_fixture(raw:&[u8],expected:&[u8])->bool{raw.starts_with(expected)&&raw[expected.len()..].iter().all(|&b|b==0)}
+fn parse_drop(raw:&[u8],remaining:usize)->Option<Vec<u8>>{
+ let offset=u32::from_le_bytes(raw.get(..4)?.try_into().ok()?) as usize;
+ // Stage 5C supports wide DROPFILES. ANSI file lists need codepage conversion.
+ if offset<20||offset%2!=0||u32::from_le_bytes(raw.get(16..20)?.try_into().ok()?)!=1{return None;}
+ let mut units=Vec::new();let mut paths=Vec::new();let mut end=false;let mut budget=2usize;
+ for c in raw.get(offset..)?.chunks_exact(2){
+  let u=u16::from_le_bytes([c[0],c[1]]);
+  if u==0{
+   if units.is_empty(){end=true;break;}
+   budget=budget.checked_add(6*units.len()+3)?;if budget>remaining||paths.len()>=1024{return None;}
+   paths.push(String::from_utf16(&units).ok()?);units.clear();
+  }else{if units.len()>=32767{return None;}units.push(u);}
+ }
+ if !end||paths.is_empty(){return None;}
+ let data=serde_json::to_vec(&paths).ok()?;(data.len()<=remaining).then_some(data)
+}
 fn marker_allows(id:u32)->bool{!available(id)||read_raw(id,4).is_some_and(|b|b==[1,0,0,0])}
-fn read_snapshot(owner:u32,expected:u32)->Option<Snapshot>{
+fn read_snapshot(owner:u32,expected:u32,general:bool)->Option<Snapshot>{
  if owner_pid()!=owner||sequence()!=expected{return None;}
  for name in ["ExcludeClipboardContentFromMonitorProcessing","Clipboard Viewer Ignore","ClipboardViewerIgnore","KeePassClipboard"]{
   if available(registered(name)?){return None;}
@@ -94,22 +111,29 @@ fn read_snapshot(owner:u32,expected:u32)->Option<Snapshot>{
    "unicode"=>{let units=data.chunks_exact(2).map(|b|u16::from_le_bytes([b[0],b[1]])).collect::<Vec<_>>();
     String::from_utf16(&units).ok().is_some_and(|v|v==UNICODE_FIXTURE||(v.starts_with("APPSHELF-LAB-")&&v.len()<=4096&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b' ')))},
    "html"=>data==HTML,"rtf"=>data==RTF,_=>false};
-  if !valid{return None;}remaining-=data.len();parts.push(Part::new(name,data));
+  if !general&&!valid{return None;}if name=="unicode"&&String::from_utf16(&data.chunks_exact(2).map(|b|u16::from_le_bytes([b[0],b[1]])).collect::<Vec<_>>()).is_err(){return None;}remaining-=data.len();parts.push(Part::new(name,data));
  }
  if available(png){
-  let raw=read_raw(png,remaining)?;if !exact_fixture(&raw,PNG){return None;}
-  remaining-=PNG.len();parts.push(Part::new("png",PNG.to_vec()));
+  let raw=read_raw(png,remaining)?;
+  let data=if general{let end=preview::png_extent(&raw)?;raw[..end].to_vec()}else{if !exact_fixture(&raw,PNG){return None;}PNG.to_vec()};
+  remaining-=data.len();parts.push(Part::new("png",data));
  }else if available(8)||available(17){
   // Windows may synthesize DIBV5 from DIB and vice versa. Identify exact
   // explicitly supplied fixtures rather than confusing synthesized formats.
   let mut matched=None;
   if available(17){if let Some(raw)=read_raw(17,remaining){let v=dibv5();if exact_fixture(&raw,&v){matched=Some(Part::new("dibv5",v));}}}
   if matched.is_none()&&available(8){if let Some(raw)=read_raw(8,remaining){for seed in [1u8,2]{let v=image(seed);if exact_fixture(&raw,&v){matched=Some(Part::new("dib",v));break;}}}}
+  if general&&matched.is_none(){
+   for (id,name) in [(17,"dibv5"),(8,"dib")]{
+    if available(id){if let Some(raw)=read_raw(id,remaining){if let Some(end)=preview::dib_extent(&raw){matched=Some(Part::new(name,raw[..end].to_vec()));break;}}}
+   }
+  }
   let p=matched?;remaining-=p.data.len();parts.push(p);
  }
  if available(15){
-  let raw=read_raw(15,remaining)?;let seed=[1u8,2].into_iter().find(|&seed|exact_fixture(&raw,&file_drop(seed)))?;
-  let p=file_part(seed);if p.data.len()>remaining{return None;}parts.push(p);
+  let raw=read_raw(15,remaining)?;
+  let p=if general{Part::new("files",parse_drop(&raw,remaining)?)}else{let seed=[1u8,2].into_iter().find(|&seed|exact_fixture(&raw,&file_drop(seed)))?;file_part(seed)};
+  if p.data.len()>remaining{return None;}parts.push(p);
  }
  if parts.is_empty()||sequence()!=expected||owner_pid()!=owner{return None;}
  Some(snapshot(parts))
@@ -144,43 +168,70 @@ impl Store{
 }
 // Return true only if the clipboard was temporarily busy. Policy and format
 // rejections are terminal. The caller retains a sequence baseline across opt-in.
-pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store)->Result<bool,String>{
+pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool)->Result<bool,String>{
  if !allowed()||owner_pid()!=owner||sequence()!=expected{return Ok(false);}
  if unsafe{OpenClipboard(h)}==0{return Ok(true);}
- let clip={let _guard=ClipboardGuard;read_snapshot(owner,expected)};
+ let clip={let _guard=ClipboardGuard;read_snapshot(owner,expected,general)};
  if let Some(clip)=clip{s.save(&clip)?;}
  Ok(false)
 }
 
-pub struct Row{pub id:i64,pub kind:String,pub title:String}
+pub struct Row{pub id:i64,pub key:[u8;32],pub kind:String,pub title:String,pub pinned:bool,pub favorite:bool}
 pub struct Detail{pub body:String,pub rgba:Option<Vec<u8>>}
 pub const THUMB_WIDTH:u32=128;pub const THUMB_HEIGHT:u32=96;
 impl Store{
  pub fn readonly(path:&Path)->Result<Option<Self>,String>{storage::Store::readonly(path).map(|s|s.map(Self)).map_err(|e|e.to_string())}
  pub fn rows(&self,query:&str,filter:usize)->Result<Vec<Row>,String>{
-  let mask=match filter{0=>0,1=>1,2=>8,3=>16,_=>return Err("filter".into())};
-  let rows=self.0.list(query,mask,false,false).map_err(|e|e.to_string())?;
+  let mask=match filter{0|4|5=>0,1=>1|2|4,2=>8,3=>16,6=>32,_=>return Err("filter".into())};
+  let rows=self.0.list(query,mask,filter==4,filter==5).map_err(|e|e.to_string())?;
   Ok(rows.into_iter().map(|r|{
    let kind=if r.formats&8!=0{"image"}else if r.formats&16!=0{"files"}else{"text"};
    let title=if r.summary.is_empty(){"Image".into()}else{r.summary.chars().take(90).collect()};
-   Row{id:r.id,kind:kind.into(),title}
+   Row{id:r.id,key:r.key,kind:kind.into(),title,pinned:r.pinned,favorite:r.favorite}
   }).collect())
  }
  pub fn detail(&self,id:i64)->Result<Detail,String>{
-  let parts=self.0.read_id(id).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;
+  let parts=self.0.read_id(id).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;Self::describe_parts(parts)
+ }
+ pub fn detail_key(&self,key:&[u8;32])->Result<Detail,String>{
+  let parts=self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;Self::describe_parts(parts)
+ }
+ fn describe_parts(parts:Vec<Part>)->Result<Detail,String>{
   let mut body=String::new();let mut rgba=None;
-  for p in parts{
-   if let Some(text)=storage::text_part(&p).map_err(|e|e.to_string())?{body.push_str(&text);}
-   if p.format=="dib"{
-    let dib=p.data;if dib!=image(1)&&dib!=image(2){return Err("Invalid synthetic image".into());}
-    let mut out=vec![0u8;TW*TH*4];
-    for y in 0..TH{for x in 0..TW{let src=40+((HEIGHT-1-y*HEIGHT/TH)*WIDTH+x*WIDTH/TW)*3;let dst=(y*TW+x)*4;out[dst]=dib[src+2];out[dst+1]=dib[src+1];out[dst+2]=dib[src];out[dst+3]=255;}}
-    rgba=Some(out);if body.is_empty(){body="Image".into();}
+  // Render text as plain text, never as active HTML/RTF.
+  for p in &parts{
+   if let Some(text)=storage::text_part(p).map_err(|e|e.to_string())?{
+    if !body.is_empty(){body.push_str("\n\n");}body.push_str(&text.chars().take(32768).collect::<String>());
    }
+   if p.format=="png"{rgba=preview::png_thumb(&p.data);}
+   else if matches!(p.format.as_str(),"dib"|"dibv5"){rgba=preview::dib_thumb(&p.data);}
   }
   Ok(Detail{body,rgba})
  }
+ pub fn modify(path:&Path,key:&[u8;32],action:u8,value:bool)->Result<(),String>{
+  if !allowed()||!lab_data_path(path){return Err("Invalid lab path".into());}
+  let mut s=storage::Store::existing_writer(path).map_err(|e|e.to_string())?;
+  match action{0=>s.set_flag(key,true,value),1=>s.set_flag(key,false,value),2=>s.delete(key),3=>s.clear(false),_=>return Err("Invalid operation".into())}.map_err(|e|e.to_string())
+ }
+ pub fn verify_general(&self)->Result<(),String>{
+  let clip=snapshot(vec![Part::new("unicode",text_bytes("Строка №42 🦀")),Part::new("html",b"<b>arbitrary test</b>".to_vec()),Part::new("rtf",br"{\rtf1 arbitrary test}".to_vec()),file_part(1)]);
+  let bytes=storage::encode(&clip).map_err(|e|e.to_string())?;let key=storage::digest(&bytes);
+  if self.0.count().map_err(|e|e.to_string())?!=1||self.0.read(&key).map_err(|e|e.to_string())?!=Some(storage::decode(&bytes).map_err(|e|e.to_string())?){return Err("General fixture mismatch".into());}
+  Ok(())
+ }
 }
+// Canonicalize existing ancestors; never allow a symlink/reparse redirect outside
+// the disposable roots. Refuse a symlink database itself.
+pub fn lab_data_path(path:&Path)->bool{
+ if path.file_name().and_then(|p|p.to_str())!=Some("lab-history.sqlite")||path.components().any(|p|matches!(p,std::path::Component::ParentDir)){return false;}
+ if let Ok(meta)=std::fs::symlink_metadata(path){if meta.file_type().is_symlink()||!meta.is_file(){return false;}}
+ let Some(parent)=path.parent()else{return false;};
+ let Some(existing)=parent.ancestors().find(|p|p.exists())else{return false;};
+ let Ok(canonical)=existing.canonicalize()else{return false;};
+ let roots=[std::env::var_os("RUNNER_TEMP").map(std::path::PathBuf::from),std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)];
+ roots.into_iter().flatten().any(|r|path.starts_with(&r)&&r.canonicalize().is_ok_and(|r|canonical.starts_with(&r)))
+}
+
 pub fn allowed()->bool{
  std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&std::env::var("RUNNER_OS").as_deref()==Ok("Windows")
 }
@@ -198,6 +249,8 @@ pub fn allowed()->bool{
   let keys=all.iter().map(|s|storage::digest(&storage::encode(s).unwrap())).collect::<std::collections::HashSet<_>>();
   assert_eq!(keys.len(),8);assert_eq!(all[7].parts.len(),5);
   assert_eq!(dibv5().len(),140);
+  assert!(preview::dib_thumb(&dibv5()).is_some());assert!(preview::dib_thumb(&image(1)).is_some());assert_eq!(preview::png_extent(PNG),Some(PNG.len()));assert!(preview::png_thumb(PNG).is_some());
+  assert_eq!(parse_drop(&file_drop(1),1024).unwrap(),file_part(1).data);assert!(parse_drop(&file_drop(1)[..21],1024).is_none());
   for s in all{let bytes=storage::encode(&s).unwrap();assert_eq!(storage::decode(&bytes).unwrap().len(),s.parts.len());}
  }
 }

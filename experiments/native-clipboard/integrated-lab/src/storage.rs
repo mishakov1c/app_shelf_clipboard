@@ -81,6 +81,13 @@ impl Store{
   if page!=4096||pages!=MAX_PAGES{return Err(Error::Schema);}
   let mut s=Self{db,limits};s.upgrade()?;Ok(s)
  }
+ pub(crate) fn existing_writer(path:&Path)->Result<Self>{
+  let db=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+  db.busy_timeout(Duration::from_millis(500))?;
+  if db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0))?!=2{return Err(Error::Schema);}
+  db.execute_batch("PRAGMA secure_delete=ON;")?;
+  Ok(Self{db,limits:Limits::default()})
+ }
  pub fn readonly(path:&Path)->Result<Option<Self>>{
   if !path.exists(){return Ok(None);}
   let db=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;

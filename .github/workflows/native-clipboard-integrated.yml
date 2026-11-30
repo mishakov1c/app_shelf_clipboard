@@ -66,6 +66,12 @@ jobs:
         run: |
           pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/formats" -FormatsOnly
           if($LASTEXITCODE -ne 0){throw 'Extended formats acceptance failed'}
+      - name: General synthetic snapshot acceptance
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/general" -GeneralOnly
+          if($LASTEXITCODE -ne 0){throw 'General snapshot acceptance failed'}
       - name: Integrated capture and process-tree resource workload
         if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
         shell: pwsh

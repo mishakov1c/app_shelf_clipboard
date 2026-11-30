@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly)
+param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Hosted Windows pwsh STA only'}
 Add-Type -AssemblyName System.Windows.Forms
@@ -58,6 +58,7 @@ public static class SyntheticClipboard {
    case "dibv5":return WriteBytes(h,17,V5());
    case "files":return WriteFiles(h,1);
    case "mixed":return WriteMany(h,new uint[]{13,Format("HTML Format"),Format("Rich Text Format"),Format("PNG"),15},new byte[][]{Unicode("APPSHELF-LAB-MIXED"),html,rtf,Png(),Files(2)});
+   case "general":return WriteMany(h,new uint[]{13,Format("HTML Format"),Format("Rich Text Format"),15},new byte[][]{Unicode("\u0421\u0442\u0440\u043e\u043a\u0430 \u211642 \U0001F980"),Utf8("<b>arbitrary test</b>"),Utf8(@"{\rtf1 arbitrary test}"),Files(1)});
    case "unknown":return WriteBytes(h,Format("HTML Format"),Utf8("NOT-A-LAB-FIXTURE"));
    case "private":return WriteMany(h,new uint[]{13,Format("ExcludeClipboardContentFromMonitorProcessing")},new byte[][]{Unicode("APPSHELF-LAB-PRIVATE"),new byte[]{1,0,0,0}});
    case "deny":return WriteMany(h,new uint[]{13,Format("CanIncludeInClipboardHistory")},new byte[][]{Unicode("APPSHELF-LAB-DENIED"),new byte[]{0,0,0,0}});
@@ -122,7 +123,7 @@ public static class IntegratedWindow{
 $reportPath=[IO.Path]::GetFullPath($Report);New-Item -ItemType Directory -Force $reportPath|Out-Null
 $root=Join-Path $env:RUNNER_TEMP ('iced-lab-'+[Guid]::NewGuid().ToString('N'))
 $writer=New-Object Windows.Forms.Form;$hwnd=$writer.Handle;$last=[uint32]0
-$env:APPSHELF_LAB_OWNER="$PID";$results=[Collections.Generic.List[object]]::new();$script:id=0;$p=$null;$children=[Collections.Generic.List[int]]::new()
+$env:APPSHELF_LAB_OWNER="$PID";if($GeneralOnly){$env:APPSHELF_LAB_GENERAL="1"}else{Remove-Item Env:APPSHELF_LAB_GENERAL -ErrorAction SilentlyContinue};$results=[Collections.Generic.List[object]]::new();$script:id=0;$p=$null;$children=[Collections.Generic.List[int]]::new()
 function Record($metric,$value,$unit){$results.Add([pscustomobject]@{metric=$metric;value=$value;unit=$unit});Write-Host "$metric | $value $unit"}
 function ReadExact($s,[int]$n,[int]$timeout=15000){
  $b=[byte[]]::new($n);$offset=0
@@ -211,6 +212,17 @@ try{
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
  [void](Request 'startBackground');WaitCount 0
  if(Test-Path $root){throw 'Data created before opt-in'}
+ if($GeneralOnly){
+  [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 0
+  $last=[SyntheticClipboard]::WriteFormat($hwnd,'general');WaitCount 1;[void](Request 'labVerifyGeneral')
+  $last=[SyntheticClipboard]::WriteFormat($hwnd,'general');Start-Sleep -Milliseconds 500;WaitCount 1
+  foreach($kind in @('private','deny','malformed')){$last=[SyntheticClipboard]::WriteFormat($hwnd,$kind);Start-Sleep -Milliseconds 350;WaitCount 1}
+  [void](Request 'labVerifyGeneral')
+  [void](Request 'labStop');[void](Request 'shutdown')
+  if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'General host shutdown failed'}
+  Record 'general payload, mixed event, dedup, privacy' 1 'pass'
+  return
+ }
  if($FormatsOnly){
   [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 0
   $n=0
@@ -278,6 +290,7 @@ try{
  }
  [SyntheticClipboard]::Clean($hwnd,$last);$writer.Dispose()
  Remove-Item Env:APPSHELF_LAB_OWNER -ErrorAction SilentlyContinue
+ Remove-Item Env:APPSHELF_LAB_GENERAL -ErrorAction SilentlyContinue
  if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
  $results|ConvertTo-Json -Depth 4|Set-Content -Encoding utf8 (Join-Path $reportPath 'results.json')
 }
