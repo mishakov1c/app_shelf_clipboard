@@ -109,8 +109,8 @@ public static class IntegratedWindow{
  [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
- [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h,int id,uint modifiers,uint key);
- [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h,int id);
+ [DllImport("user32.dll", SetLastError=true)] public static extern bool RegisterHotKey(IntPtr h,int id,uint modifiers,uint key);
+ [DllImport("user32.dll", SetLastError=true)] public static extern bool UnregisterHotKey(IntPtr h,int id);
  [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out UIntPtr result);
  [DllImport("kernel32.dll", SetLastError=true)] public static extern uint WaitForSingleObject(IntPtr h,uint timeout);
  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetExitCodeProcess(IntPtr h,out uint code);
@@ -215,12 +215,12 @@ try{
  [void](Request 'startBackground');WaitCount 0
  if(Test-Path $root){throw 'Data created before opt-in'}
  if($QuickOnly){
-  $id=0x5511;$reserved=[IntegratedWindow]::RegisterHotKey($hwnd,$id,0x4006,0x4A)
-  if(-not $reserved){throw 'Cannot reserve isolated test hotkey'}
+  $reservedHotkeyId=0x5511;$reserved=[IntegratedWindow]::RegisterHotKey($hwnd,$reservedHotkeyId,0x4006,0x4A)
+  if(-not $reserved){throw "Cannot reserve isolated test hotkey: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"}
   try{
    $conflict=Request 'labHotkey' @{key=0x4A};if($conflict.accepted -or $conflict.key -ne 0){throw 'Hotkey conflict was not rejected'}
-  }finally{[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id)}
-  $hot=Request 'labHotkey' @{key=0x4A};if(-not $hot.accepted -or $hot.key -ne 0x4A){throw 'Hotkey registration failed'}
+  }finally{if(-not [IntegratedWindow]::UnregisterHotKey($hwnd,$reservedHotkeyId)){throw "Cannot release reserved hotkey: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"}}
+  $hot=Request 'labHotkey' @{key=0x4A};if(-not $hot.accepted -or $hot.key -ne 0x4A){throw "Hotkey registration failed: Win32 $($hot.win32Error)"}
   $id2=0x5512;if([IntegratedWindow]::RegisterHotKey($hwnd,$id2,0x4006,0x4A)){[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id2);throw 'Host did not own the hotkey'}
   $off=Request 'labHotkey' @{key=0};if(-not $off.accepted -or $off.key -ne 0){throw 'Hotkey disable failed'}
   if(-not [IntegratedWindow]::RegisterHotKey($hwnd,$id2,0x4006,0x4A)){throw 'Hotkey was not released'};[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id2)

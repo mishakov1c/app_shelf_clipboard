@@ -217,13 +217,13 @@ fn main(){
      Action::Hotkey=>{
       if owner.is_none()||!session.started||!lab_path(path){return Err("Test hotkey unavailable".into());}
       let key=m.get("key").and_then(Value::as_u64).filter(|v|matches!(*v,0|0x56|0x42|0x4a|0x48)).ok_or("Invalid hotkey")? as u32;
-      let mut accepted=true;
+      let mut accepted=true;let mut win32_error=0;
       if key!=hotkey{
        let next=if hotkey_id==0x41{0x42}else{0x41};
-       if key!=0&&RegisterHotKey(dispatcher,next,0x4006,key)==0{accepted=false;}
+       if key!=0&&RegisterHotKey(dispatcher,next,0x4006,key)==0{win32_error=std::io::Error::last_os_error().raw_os_error().unwrap_or(0);accepted=false;}
        else{if hotkey!=0{UnregisterHotKey(dispatcher,hotkey_id);}hotkey=key;hotkey_id=next;}
       }
-      response["accepted"]=json!(accepted);response["key"]=json!(hotkey);
+      response["accepted"]=json!(accepted);response["key"]=json!(hotkey);response["win32Error"]=json!(win32_error);
      },
      Action::Record=>{
       if !session.started||owner.is_none()||!lab_path(path){return Err("synthetic opt-in unavailable".into());}

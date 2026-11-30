@@ -61,7 +61,7 @@ impl App{
    Message::Ask(c)=>self.confirm=Some(c),Message::Cancel=>self.confirm=None,
    Message::Apply=>{if let Some(c)=self.confirm.take(){match c{Confirm::Delete(k)=>self.modify(k,2,false),Confirm::Clear(all)=>self.modify([0;32],if all{4}else{3},false)}}},
    Message::Format(f)=>self.choose(f),Message::TogglePreview=>{self.show_preview=!self.show_preview;self.load_page();},
-   Message::Close=>return iced::window::get_latest().and_then(|id|match id{Some(id)=>iced::window::close(id),None=>Task::none()}),
+   Message::Close=>return iced::window::get_latest().and_then(iced::window::close),
   }
   Task::none()
  }
