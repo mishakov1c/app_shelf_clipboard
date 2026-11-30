@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report)
+param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Hosted Windows pwsh STA only'}
 Add-Type -AssemblyName System.Windows.Forms
@@ -7,6 +7,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class SyntheticClipboard {
+ [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
  [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
  [DllImport("user32.dll")] static extern bool EmptyClipboard();
  [DllImport("user32.dll")] static extern bool CloseClipboard();
@@ -18,30 +19,73 @@ public static class SyntheticClipboard {
  [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
  [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr h);
  public static uint Write(IntPtr h,string value) { return WriteBytes(h,13,Encoding.Unicode.GetBytes(value+"\0")); }
- public static uint WriteImage(IntPtr h,byte seed) {
+ static byte[] Image(byte seed) {
   const int w=320, height=240;
   byte[] data=new byte[40+w*height*3];
   Array.Copy(BitConverter.GetBytes(40),0,data,0,4); Array.Copy(BitConverter.GetBytes(w),0,data,4,4);
   Array.Copy(BitConverter.GetBytes(height),0,data,8,4); data[12]=1; data[14]=24;
   Array.Copy(BitConverter.GetBytes(w*height*3),0,data,20,4);
   for(int y=0;y<height;y++)for(int x=0;x<w;x++){int p=40+(y*w+x)*3;data[p]=(byte)(x%256);data[p+1]=(byte)(y%256);data[p+2]=seed;}
-  return WriteBytes(h,8,data);
+  return data;
  }
- public static uint WriteFiles(IntPtr h,byte seed) {
+ public static uint WriteImage(IntPtr h,byte seed) {return WriteBytes(h,8,Image(seed));}
+ static byte[] Files(byte seed) {
   byte[] names=Encoding.Unicode.GetBytes(@"C:\AppShelf-Lab\fixture-"+seed+"-a.txt\0"+@"C:\AppShelf-Lab\fixture-"+seed+"-b.txt\0\0");
   byte[] data=new byte[20+names.Length];data[0]=20;data[16]=1;Array.Copy(names,0,data,20,names.Length);
-  return WriteBytes(h,15,data);
+  return data;
  }
- static uint WriteBytes(IntPtr h,uint format,byte[] bytes) {
-  IntPtr mem=GlobalAlloc(2,(UIntPtr)bytes.Length); if(mem==IntPtr.Zero)throw new Exception("alloc");
+ public static uint WriteFiles(IntPtr h,byte seed) {return WriteBytes(h,15,Files(seed));}
+ static uint Format(string name){uint f=RegisterClipboardFormat(name);if(f==0)throw new Exception("format registration");return f;}
+ static byte[] Utf8(string s){return Encoding.UTF8.GetBytes(s+"\0");}
+ static byte[] Unicode(string s){return Encoding.Unicode.GetBytes(s+"\0");}
+ static byte[] Png(){return Convert.FromHexString("89504E470D0A1A0A0000000D4948445200000001000000010804000000B51C0C020000000B4944415478DA6364F80F00010501012718E3660000000049454E44AE426082");}
+ static byte[] V5(){
+  byte[] data=new byte[140];
+  Action<int,uint> put=(offset,v)=>Array.Copy(BitConverter.GetBytes(v),0,data,offset,4);
+  put(0,124);put(4,2);put(8,2);data[12]=1;data[14]=32;put(16,3);put(20,16);
+  put(40,0x00ff0000);put(44,0x0000ff00);put(48,0x000000ff);put(52,0xff000000);put(56,0x73524742);put(108,4);
+  Array.Copy(new byte[]{0,0,255,255,0,255,0,255,255,0,0,255,255,255,255,255},0,data,124,16);return data;
+ }
+ public static uint WriteFormat(IntPtr h,string kind){
+  var html=Utf8("<html><body><!--StartFragment--><b>APPSHELF-LAB-HTML</b><!--EndFragment--></body></html>");
+  var rtf=Utf8(@"{\rtf1\ansi APPSHELF-LAB-RTF}");
+  switch(kind){
+   case "unicode":return WriteBytes(h,13,Unicode("APPSHELF-LAB-\u042e\u043d\u0438\u043a\u043e\u0434-\U0001F642"));
+   case "html":return WriteBytes(h,Format("HTML Format"),html);
+   case "rtf":return WriteBytes(h,Format("Rich Text Format"),rtf);
+   case "png":return WriteBytes(h,Format("PNG"),Png());
+   case "dib":return WriteImage(h,1);
+   case "dibv5":return WriteBytes(h,17,V5());
+   case "files":return WriteFiles(h,1);
+   case "mixed":return WriteMany(h,new uint[]{13,Format("HTML Format"),Format("Rich Text Format"),Format("PNG"),15},new byte[][]{Unicode("APPSHELF-LAB-MIXED"),html,rtf,Png(),Files(2)});
+   case "unknown":return WriteBytes(h,Format("HTML Format"),Utf8("NOT-A-LAB-FIXTURE"));
+   case "private":return WriteMany(h,new uint[]{13,Format("ExcludeClipboardContentFromMonitorProcessing")},new byte[][]{Unicode("APPSHELF-LAB-PRIVATE"),new byte[]{1,0,0,0}});
+   case "deny":return WriteMany(h,new uint[]{13,Format("CanIncludeInClipboardHistory")},new byte[][]{Unicode("APPSHELF-LAB-DENIED"),new byte[]{0,0,0,0}});
+   case "malformed":return WriteMany(h,new uint[]{13,Format("CanUploadToCloudClipboard")},new byte[][]{Unicode("APPSHELF-LAB-MALFORMED"),new byte[]{2,0,0,0}});
+   default:throw new Exception("unknown fixture");
+  }
+ }
+ static uint WriteBytes(IntPtr h,uint format,byte[] bytes){return WriteMany(h,new uint[]{format},new byte[][]{bytes});}
+ static uint WriteMany(IntPtr h,uint[] formats,byte[][] blobs){
+  if(formats.Length!=blobs.Length||formats.Length==0)throw new Exception("fixture shape");
+  IntPtr[] handles=new IntPtr[formats.Length];
   try{
-   IntPtr p=GlobalLock(mem);if(p==IntPtr.Zero)throw new Exception("lock");
-   try{Marshal.Copy(bytes,0,p,bytes.Length);}finally{GlobalUnlock(mem);}
+   for(int i=0;i<handles.Length;i++){
+    byte[] bytes=blobs[i];var mem=GlobalAlloc(0x42,(UIntPtr)bytes.Length);handles[i]=mem;
+    if(mem==IntPtr.Zero)throw new Exception("alloc");
+    IntPtr p=GlobalLock(mem);if(p==IntPtr.Zero)throw new Exception("lock");
+    try{Marshal.Copy(bytes,0,p,bytes.Length);}finally{GlobalUnlock(mem);}
+   }
    if(!OpenClipboard(h))throw new Exception("clipboard busy");
-   try{if(!EmptyClipboard()||SetClipboardData(format,mem)==IntPtr.Zero)throw new Exception("write");mem=IntPtr.Zero;}
-   finally{CloseClipboard();}
+   try{
+    if(!EmptyClipboard())throw new Exception("empty");
+    for(int i=0;i<handles.Length;i++){
+     if(SetClipboardData(formats[i],handles[i])==IntPtr.Zero)throw new Exception("write");
+     handles[i]=IntPtr.Zero;
+    }
+   }finally{CloseClipboard();}
    return GetClipboardSequenceNumber();
-  }finally{if(mem!=IntPtr.Zero)GlobalFree(mem);}
+  }finally{foreach(IntPtr mem in handles)if(mem!=IntPtr.Zero)GlobalFree(mem);}
  }
  public static void Clean(IntPtr h,uint seq) {
   if(seq==0||GetClipboardOwner()!=h||GetClipboardSequenceNumber()!=seq||!OpenClipboard(h))return;
@@ -167,6 +211,26 @@ try{
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
  [void](Request 'startBackground');WaitCount 0
  if(Test-Path $root){throw 'Data created before opt-in'}
+ if($FormatsOnly){
+  [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 0
+  $n=0
+  foreach($kind in @('unicode','html','rtf','png','dib','dibv5','files','mixed')){
+   Write-Host "CASE format $kind";$last=[SyntheticClipboard]::WriteFormat($hwnd,$kind);$n++;WaitCount $n
+   Record "capture $kind" $n 'pass'
+  }
+  [void](Request 'labVerifyFormats')
+  $last=[SyntheticClipboard]::WriteFormat($hwnd,'mixed');Start-Sleep -Milliseconds 500;WaitCount 8
+  foreach($kind in @('unknown','private','deny','malformed')){
+   $last=[SyntheticClipboard]::WriteFormat($hwnd,$kind);Start-Sleep -Milliseconds 500;WaitCount 8
+   Record "reject $kind" 1 'pass'
+  }
+  $status=Request 'labStatus';if(-not $status.recording -or $status.captureError){throw 'Format policy stopped capture'}
+  [void](Request 'labVerifyFormats')
+  [void](Request 'labStop');[void](Request 'shutdown')
+  if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Format host shutdown failed'}
+  Record 'exact formats, mixed snapshot, dedup and privacy skips' 1 'pass'
+  return
+ }
  Write-Host 'CASE recording off, initial history open/close'
  $u=OpenHistory 0;CloseUI $u
  if(Test-Path $root){throw 'UI created data before opt-in'}

@@ -60,6 +60,12 @@ jobs:
           } finally {$zip.Dispose()}
           powershell -NoProfile -STA -ExecutionPolicy Bypass -File HostRuntime.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package
           if($LASTEXITCODE -ne 0){throw 'AppShelf host lifecycle failed'}
+      - name: Extended native clipboard format acceptance
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/formats" -FormatsOnly
+          if($LASTEXITCODE -ne 0){throw 'Extended formats acceptance failed'}
       - name: Integrated capture and process-tree resource workload
         if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
         shell: pwsh
