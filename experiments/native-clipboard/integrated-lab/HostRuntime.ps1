@@ -35,40 +35,86 @@ public static class ClipboardHostTests
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
-    static bool IsUiChild(int child, int parent)
-    {
-        try {
-            using (var p = Process.GetProcessById(child)) {
-                if (p.ProcessName != "clipboard_integrated_ui") return false;
-            }
-            using (var q = new System.Management.ManagementObjectSearcher("SELECT ParentProcessId FROM Win32_Process WHERE ProcessId=" + child))
-            using (var rows = q.Get()) {
-                foreach (System.Management.ManagementObject row in rows) { using (row) { return Convert.ToInt32(row["ParentProcessId"]) == parent; } }
-            }
-        } catch (ArgumentException) {}
-        return false;
+    // One bounded process snapshot per poll; do not invoke WMI for every desktop window.
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    struct ProcessEntry {
+        public uint Size, Usage, ProcessId;
+        public UIntPtr DefaultHeap;
+        public uint ModuleId, Threads, ParentProcessId;
+        public int Priority;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string Exe;
     }
+    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", EntryPoint="Process32FirstW", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool Process32First(IntPtr snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32.dll", EntryPoint="Process32NextW", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool Process32Next(IntPtr snapshot, ref ProcessEntry entry);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
     static int[] Children(int pid)
     {
-        var ids = new List<int>(); foreach (var p in Process.GetProcessesByName("clipboard_integrated_ui")) { using(p) { int id = p.Id; if (IsUiChild(id, pid)) ids.Add(id); } } return ids.ToArray();
+        var ids = new List<int>();
+        var snapshot = CreateToolhelp32Snapshot(2, 0);
+        if (snapshot == new IntPtr(-1)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            var entry = new ProcessEntry(); entry.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+            if (!Process32First(snapshot, ref entry)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            do {
+                if (entry.ParentProcessId == (uint)pid && String.Equals(entry.Exe, "clipboard_integrated_ui.exe", StringComparison.OrdinalIgnoreCase))
+                    ids.Add((int)entry.ProcessId);
+            } while (Process32Next(snapshot, ref entry));
+        } finally { CloseHandle(snapshot); }
+        return ids.ToArray();
     }
     static IntPtr Window(int pid, string title)
     {
+        var children = new HashSet<int>(Children(pid));
         IntPtr found = IntPtr.Zero;
         EnumWindows(delegate(IntPtr hwnd, IntPtr state) {
             uint owner; GetWindowThreadProcessId(hwnd, out owner);
-            if (IsWindowVisible(hwnd) && IsUiChild((int)owner, pid)) {
+            if (children.Contains((int)owner) && IsWindowVisible(hwnd)) {
                 var text = new StringBuilder(512); GetWindowText(hwnd, text, text.Capacity);
-                if (text.ToString() == title) found = hwnd;
+                if (text.ToString() == title) { found = hwnd; return false; }
             }
             return true;
         }, IntPtr.Zero);
         return found;
     }
-    static void Wait(Func<bool> condition, string message)
+    static bool Responsive(IntPtr hwnd)
+    {
+        UIntPtr result;
+        return hwnd != IntPtr.Zero && SendMessageTimeout(hwnd, 0, IntPtr.Zero, IntPtr.Zero, 3, 250, out result) != IntPtr.Zero;
+    }
+    static string Describe(int pid)
+    {
+        var children = new HashSet<int>(Children(pid));
+        var windows = new List<string>();
+        EnumWindows(delegate(IntPtr hwnd, IntPtr state) {
+            uint owner; GetWindowThreadProcessId(hwnd, out owner);
+            if (children.Contains((int)owner)) {
+                var title = new StringBuilder(512); GetWindowText(hwnd, title, title.Capacity);
+                windows.Add("pid=" + owner + " hwnd=" + hwnd + " visible=" + IsWindowVisible(hwnd) + " iconic=" + IsIconic(hwnd) + " title=" + title);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return "host=" + pid + " children=" + String.Join(",", children.Select(i => i.ToString()).ToArray()) + " windows=[" + String.Join("; ", windows.ToArray()) + "]";
+    }
+    static void Wait(Func<bool> condition, string message, int timeout = 5000)
     {
         var clock = Stopwatch.StartNew();
-        while (!condition()) { if (clock.ElapsedMilliseconds > 5000) throw new Exception(message); Thread.Sleep(25); }
+        while (!condition()) { if (clock.ElapsedMilliseconds > timeout) throw new Exception(message); Thread.Sleep(25); }
+    }
+    static IntPtr Ready(int pid, string title)
+    {
+        var clock = Stopwatch.StartNew(); IntPtr h = IntPtr.Zero;
+        while (clock.ElapsedMilliseconds < 15000) {
+            h = Window(pid, title);
+            if (Responsive(h)) {
+                Console.WriteLine("UI ready: " + title + " elapsed=" + clock.ElapsedMilliseconds + " ms " + Describe(pid));
+                return h;
+            }
+            Thread.Sleep(25);
+        }
+        throw new Exception("Window readiness timeout: " + title + " " + Describe(pid));
     }
     static void Exited(int pid)
     {
@@ -115,9 +161,10 @@ public static class ClipboardHostTests
                 string history = en ? "AppShelf — Clipboard (0)" : "AppShelf — Буфер обмена (0)";
                 string settings = en ? "ClipboardPlugin — Settings" : "ClipboardPlugin — Настройки";
                 runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
+                var h = Ready(pid, history);
                 runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
-                Wait(delegate { return Window(pid, history) != IntPtr.Zero && Window(pid, settings) != IntPtr.Zero; }, "Windows not opened");
-                var h = Window(pid, history); var s = Window(pid, settings);
+                var s = Ready(pid, settings);
+                Assert(Window(pid, history) == h, "History disappeared opening settings");
                 Assert(Children(pid).Length == 2, "Expected exactly two UI child processes");
                 ShowWindow(h, 6);
                 Wait(delegate { return IsIconic(h); }, "History window did not minimize");
@@ -134,7 +181,8 @@ public static class ClipboardHostTests
                 Assert(runtime.State(Id).Status == "running", "Window close stopped session");
                 runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
                 runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
-                Wait(delegate { return Window(pid, history) != IntPtr.Zero && Window(pid, settings) != IntPtr.Zero; }, "Reopen failed");
+                Ready(pid, history); Ready(pid, settings);
+                Assert(Children(pid).Length == 2, "Reopen child count");
                 runtime.CheckHealthAsync().GetAwaiter().GetResult();
                 int[] children = Children(pid);
                 runtime.SetEnabledAsync(Id, false).GetAwaiter().GetResult();
@@ -143,7 +191,7 @@ public static class ClipboardHostTests
                 runtime.SetEnabledAsync(Id, true).GetAwaiter().GetResult();
                 runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
                 pid = runtime.State(Id).ProcessId;
-                Wait(delegate { return Window(pid, history) != IntPtr.Zero; }, "Final reopen failed");
+                Ready(pid, history);
                 finalChildren = Children(pid); Assert(finalChildren.Length == 1, "Final child missing");
             }
             // Same disposal path used by the host at shutdown.
