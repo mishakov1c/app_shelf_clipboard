@@ -72,6 +72,9 @@ pub fn ui_copy(parts:&[Part],plain:bool)->Result<(),String>{
 }
 // Only the explicit hosted test writer's currently focused standard EDIT control.
 // Never activate another application or synthesize input. UI integration is deferred.
+fn edit_class(class:&str)->bool{
+ class.eq_ignore_ascii_case("Edit")||class.get(..19).is_some_and(|prefix|prefix.eq_ignore_ascii_case("WindowsForms10.Edit."))
+}
 fn validate_target(target:usize,writer:u32)->Result<(),String>{unsafe{
  let h=target as Hwnd;let mut p=0;let tid=GetWindowThreadProcessId(h,&mut p);
  if h.is_null()||p!=writer||tid==0{return Err("Paste target owner or handle changed".into());}
@@ -83,7 +86,7 @@ fn validate_target(target:usize,writer:u32)->Result<(),String>{unsafe{
  let mut class=[0u16;256];let n=GetClassNameW(h,class.as_mut_ptr(),class.len() as i32);
  if n<=0{return Err("Paste target class unavailable".into());}
  let class=String::from_utf16_lossy(&class[..n as usize]);
- if !(class.eq_ignore_ascii_case("Edit")||class.starts_with("WindowsForms10.EDIT.")){return Err("Paste target class not allowed".into());}
+ if !edit_class(&class){return Err("Paste target class not allowed".into());}
  Ok(())
 }}
 pub fn paste_test(parts:&[Part],plain:bool,window:usize,target:usize)->Result<(),String>{
@@ -110,6 +113,10 @@ pub fn verify(parts:&[Part],plain:bool,window:usize)->Result<(),String>{
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn edit_class_case_insensitive(){
+  for name in ["Edit","EDIT","WindowsForms10.Edit.app.0.188b818_r3_ad1","WindowsForms10.EDIT.app.0.123"]{assert!(edit_class(name));}
+  for name in ["","RichEdit","WindowsForms10.Button.app.0.123","WindowsForms10.EditFake.app.0.123","WindowsForms10.Edit","WindowsForms10.Édit.app.0.123"]{assert!(!edit_class(name));}
+ }
  #[test]fn file_drop_round_trip(){
   let p=super::super::file_part(1);let data=file_blob(&p.data).unwrap();assert_eq!(super::super::parse_drop(&data,1024).unwrap(),p.data);
   assert!(file_blob(br#"["a\u0000b"]"#).is_none());assert!(file_blob(b"[]").is_none());
