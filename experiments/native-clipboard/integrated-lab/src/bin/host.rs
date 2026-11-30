@@ -17,6 +17,9 @@ type Hwnd = *mut c_void;
  fn EnumWindows(f:extern "system" fn(Hwnd,isize)->i32,l:isize)->i32;
  fn GetWindowThreadProcessId(h:Hwnd,p:*mut u32)->u32;
  fn IsWindowVisible(h:Hwnd)->i32;
+ fn IsIconic(h:Hwnd)->i32;
+ fn GetWindowTextW(h:Hwnd,text:*mut u16,count:i32)->i32;
+ fn ShowWindowAsync(h:Hwnd,n:i32)->i32;
  fn AddClipboardFormatListener(h:Hwnd)->i32;
  fn RemoveClipboardFormatListener(h:Hwnd)->i32;
  fn DestroyWindow(h:Hwnd)->i32;
@@ -106,14 +109,24 @@ impl Session {
  }
 }
 enum Action{None,Shutdown,History,Settings,Record,Stop,Count,Verify,Seed,Status}
-struct WindowSearch{pid:u32,hwnd:Hwnd}
+struct WindowSearch<'a>{pid:u32,hwnd:Hwnd,prefix:&'a str}
 extern "system" fn find_window(h:Hwnd,l:isize)->i32{unsafe{
- let search=&mut *(l as *mut WindowSearch);let mut pid=0;GetWindowThreadProcessId(h,&mut pid);
- if pid==search.pid&&IsWindowVisible(h)!=0{search.hwnd=h;0}else{1}
+ let search=&mut *(l as *mut WindowSearch<'_>);let mut pid=0;GetWindowThreadProcessId(h,&mut pid);
+ if pid!=search.pid{return 1;}
+ let mut title=[0u16;512];let n=GetWindowTextW(h,title.as_mut_ptr(),title.len() as i32);
+ if n>0&&String::from_utf16_lossy(&title[..n as usize]).starts_with(search.prefix){search.hwnd=h;0}else{1}
 }}
-fn restore(pid:u32){unsafe{
- let mut s=WindowSearch{pid,hwnd:null_mut()};EnumWindows(find_window,&mut s as *mut _ as isize);
- if !s.hwnd.is_null(){ShowWindow(s.hwnd,9);SetForegroundWindow(s.hwnd);}
+fn restore(pid:u32,prefix:&str)->Result<(),String>{unsafe{
+ let until=Instant::now()+Duration::from_millis(1800);
+ loop{
+  let mut s=WindowSearch{pid,hwnd:null_mut(),prefix};EnumWindows(find_window,&mut s as *mut _ as isize);
+  if !s.hwnd.is_null(){
+   if IsIconic(s.hwnd)==0&&IsWindowVisible(s.hwnd)!=0{SetForegroundWindow(s.hwnd);return Ok(());}
+   ShowWindowAsync(s.hwnd,9);
+  }
+  if Instant::now()>=until{return Err("UI restore timeout".into());}
+  thread::sleep(Duration::from_millis(25));
+ }
 }}
 #[derive(Default)]struct UiChild(Option<Child>);
 impl UiChild{
@@ -122,7 +135,8 @@ impl UiChild{
   self.0=None;Ok(0)
  }
  fn show(&mut self,path:&Path,en:bool,settings:bool)->Result<u32,String>{
-  let pid=self.pid()?;if pid!=0{restore(pid);return Ok(pid);}
+  let prefix=if settings{localized(en,"ClipboardPlugin — Настройки","ClipboardPlugin — Settings")}else{localized(en,"AppShelf — Буфер обмена","AppShelf — Clipboard")};
+  let pid=self.pid()?;if pid!=0{restore(pid,prefix)?;return Ok(pid);}
   let exe=std::env::current_exe().map_err(|_|"host exe")?.with_file_name("clipboard_integrated_ui.exe");
   let child=Command::new(exe).env("APPSHELF_ICED_LAB_DB",path).arg(if en{"--en"}else{"--ru"}).arg(if settings{"--settings"}else{"--history"})
    .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).creation_flags(0x08000000).spawn().map_err(|_|"UI spawn")?;

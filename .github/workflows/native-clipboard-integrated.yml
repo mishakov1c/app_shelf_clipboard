@@ -43,6 +43,7 @@ jobs:
         shell: powershell
         run: .\ProtocolSmoke.ps1 -Exe target/release/clipboard_integrated_host.exe -Utf8ParentInput
       - name: Actual AppShelf install and child lifecycle
+        id: lifecycle
         shell: powershell
         run: |
           Add-Type -AssemblyName System.IO.Compression
@@ -58,6 +59,7 @@ jobs:
           powershell -NoProfile -STA -ExecutionPolicy Bypass -File HostRuntime.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package
           if($LASTEXITCODE -ne 0){throw 'AppShelf host lifecycle failed'}
       - name: Integrated capture and process-tree resource workload
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
         shell: pwsh
         run: |
           pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report"

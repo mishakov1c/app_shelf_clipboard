@@ -120,8 +120,11 @@ public static class ClipboardHostTests
                 var h = Window(pid, history); var s = Window(pid, settings);
                 Assert(Children(pid).Length == 2, "Expected exactly two UI child processes");
                 ShowWindow(h, 6);
+                Wait(delegate { return IsIconic(h); }, "History window did not minimize");
+                Console.WriteLine("PASS " + locale + ": actual history minimized");
                 runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
                 Wait(delegate { return Window(pid, history) == h && !IsIconic(h); }, "Reinvoke did not restore existing window");
+                Console.WriteLine("PASS " + locale + ": same history window restored");
                 runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
                 Assert(Window(pid, settings) == s, "Settings window duplicated");
                 PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero);
