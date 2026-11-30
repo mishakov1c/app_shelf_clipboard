@@ -37,9 +37,16 @@ jobs:
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed' }
           rustc +stable --version
-          cargo +stable test --release --lib -- --nocapture --test-threads=1
+          if(-not(Test-Path Cargo.lock)){
+            cargo +stable generate-lockfile
+            if($LASTEXITCODE -ne 0){throw 'Dependency resolution failed'}
+            Write-Host 'LOCKFILE_BEGIN'
+            Get-Content Cargo.lock | ForEach-Object { Write-Host ('LOCKFILE|'+$_) }
+            Write-Host 'LOCKFILE_END'
+          }
+          cargo +stable test --release --locked --lib -- --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Storage acceptance failed' }
-          cargo +stable test --release --bin clipboard_integrated_host
+          cargo +stable test --release --locked --bin clipboard_integrated_host
           if ($LASTEXITCODE -ne 0) { throw 'Host unit tests failed' }
           cargo +stable build --release --locked --bin clipboard_integrated_host
           if ($LASTEXITCODE -ne 0) { throw 'Host build failed' }
@@ -132,6 +139,13 @@ jobs:
           "$hash  $name" | Set-Content -Encoding ascii (Join-Path $releaseDir 'SHA256SUMS.txt')
           Copy-Item RELEASE-NOTES-0.4.0.md (Join-Path $releaseDir 'RELEASE-NOTES.md')
           Write-Host "Tested candidate SHA256: $hash"
+      - name: Preserve resolved dependency lock
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-cargo-lock
+          path: rust/Cargo.lock
+          if-no-files-found: warn
       - name: Preserve tested preview package
         uses: actions/upload-artifact@v4
         with:

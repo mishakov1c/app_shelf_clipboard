@@ -4,6 +4,7 @@ $root=$PSScriptRoot
 $manifest=Get-Content -Raw (Join-Path $root 'plugin.json')|ConvertFrom-Json
 if($manifest.id -cne 'mishakov1c.clipboard' -or $manifest.update.provider -cne 'github' -or $manifest.update.repository -cne 'mishakov1c/app_shelf_clipboard'){throw 'Invalid canonical manifest'}
 $target=Join-Path $root 'rust/target/production'
+if(-not(Test-Path (Join-Path $root 'rust/Cargo.lock'))){throw 'Cargo.lock missing; use the checked-in dependency lockfile'}
 cargo +stable build --manifest-path (Join-Path $root 'rust/Cargo.toml') --release --locked --features candidate,ui --bins --target-dir $target
 if($LASTEXITCODE -ne 0){throw 'Rust build failed'}
 $out=Join-Path $root 'artifacts'
