@@ -174,11 +174,11 @@ fn main(){
   let mut session=Session{last_id:0,greeted:false,started:false,en:false,path:None};
   let mut history=UiChild::default();let mut settings=UiChild::default();let mut output=io::stdout().lock();
   let owner=std::env::var("APPSHELF_LAB_OWNER").ok().and_then(|s|s.parse::<u32>().ok()).filter(|p|*p>0);
-  let mut recording=false;let mut store:Option<Store>=None;
+  let mut recording=false;let mut capture_error=false;let mut store:Option<Store>=None;
   let mut msg:Msg=std::mem::zeroed();
   loop{
    if GetMessageW(&mut msg,null_mut(),0,0)<=0{break;}
-   if msg.message==0x031d && msg.hwnd==dispatcher && recording{if let (Some(s),Some(pid))=(&store,owner){storage::capture(dispatcher,pid,s);}continue;}
+   if msg.message==0x031d && msg.hwnd==dispatcher && recording{if let (Some(s),Some(pid))=(&mut store,owner){if storage::capture(dispatcher,pid,s).is_err(){RemoveClipboardFormatListener(dispatcher);recording=false;capture_error=true;}}continue;}
    if msg.message!=REQUEST||msg.hwnd!=dispatcher{TranslateMessage(&msg);DispatchMessageW(&msg);continue;}
    let Ok(Some(Envelope(m)))=rx.try_recv() else{break;};
    let Some((mut response,action))=session.accept(&m) else{break;};
@@ -197,13 +197,13 @@ fn main(){
        if path.exists(){return Err("existing lab database rejected".into());}
        store=Some(Store::open(path.to_str().ok_or("path")?)?);
       }
-      if !recording{if AddClipboardFormatListener(dispatcher)==0{return Err("listener".into());}recording=true;}
+      if !recording{if AddClipboardFormatListener(dispatcher)==0{return Err("listener".into());}recording=true;capture_error=false;}
      },
      Action::Stop=>{if recording{RemoveClipboardFormatListener(dispatcher);recording=false;}},
      Action::Count=>{response["count"]=json!(store.as_ref().map(|s|s.count()).transpose()?.unwrap_or(0));},
      Action::Verify=>{store.as_ref().ok_or("no database")?.verify_media()?;},
-     Action::Seed=>{if recording{return Err("stop before seed".into());}store.as_ref().ok_or("no database")?.seed()?;},
-     Action::Status=>{response["historyPid"]=json!(history.pid()?);response["settingsPid"]=json!(settings.pid()?);response["recording"]=json!(recording);},
+     Action::Seed=>{if recording{return Err("stop before seed".into());}store.as_mut().ok_or("no database")?.seed()?;},
+     Action::Status=>{response["historyPid"]=json!(history.pid()?);response["settingsPid"]=json!(settings.pid()?);response["recording"]=json!(recording);response["captureError"]=json!(capture_error);},
      _=>{}
     }Ok(())
    })();

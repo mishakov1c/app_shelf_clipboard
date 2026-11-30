@@ -32,6 +32,8 @@ jobs:
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed' }
           rustc +stable --version
+          cargo +stable test --release --lib -- --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Storage acceptance failed' }
           cargo +stable test --release --bin clipboard_integrated_host
           if ($LASTEXITCODE -ne 0) { throw 'Host unit tests failed' }
           cargo +stable build --release --locked --bin clipboard_integrated_host
