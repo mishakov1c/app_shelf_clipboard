@@ -157,6 +157,12 @@ function Request([string]$method,$extra=@{},[int]$timeout=15000){
  if($r.id -ne $script:id -or $r.apiVersion -ne 1 -or -not $r.ok){throw "Request $method failed: $($r.error)"}
  return $r
 }
+function ActivateWriter{
+ $writer.Show();$writer.Activate()
+ $sw=[Diagnostics.Stopwatch]::StartNew()
+ do{[void][IntegratedWindow]::SetForegroundWindow($writer.Handle);[Windows.Forms.Application]::DoEvents();if([IntegratedWindow]::GetForegroundWindow() -eq $writer.Handle){return};Start-Sleep -Milliseconds 25}while($sw.ElapsedMilliseconds -lt 3000)
+ throw 'Synthetic writer foreground unavailable'
+}
 function WaitCount([int]$expected){$s=[Diagnostics.Stopwatch]::StartNew();do{if((Request 'labCount').count -eq $expected){return};Start-Sleep -Milliseconds 50}while($s.ElapsedMilliseconds -lt 8000);throw "Expected $expected captures"}
 function WaitWindow([int]$child,[string]$title){
  $s=[Diagnostics.Stopwatch]::StartNew();$u=[Diagnostics.Process]::GetProcessById($child)
@@ -237,7 +243,14 @@ try{
   [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 0
   $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-EXCLUDED');Start-Sleep -Milliseconds 600;WaitCount 0
   [void](Request 'labPrivacy' @{exclusions=@()});Start-Sleep -Milliseconds 350;WaitCount 0
+  ActivateWriter
   $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-ALLOWED');WaitCount 1
+  $u=OpenHistory 1
+  [void][IntegratedWindow]::SetForegroundWindow($u.MainWindowHandle);Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $u.MainWindowHandle){throw 'Excluded plugin foreground unavailable'}
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-FOREGROUND-EXCLUDED');Start-Sleep -Milliseconds 600;WaitCount 1
+  Record 'exclude plugin foreground independently of clipboard owner' 1 'pass'
+  CloseUI $u;ActivateWriter
   [void](Request 'labStop')
   $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PAUSED');Start-Sleep -Milliseconds 350;WaitCount 1
   [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 1
@@ -287,7 +300,7 @@ try{
   [IntegratedWindow]::Chord(0x50,$false);WaitFlags 3 1 0
   [IntegratedWindow]::Chord(0x44,$false);WaitFlags 3 1 1
   [IntegratedWindow]::Chord(0x41,$false);[IntegratedWindow]::Tap(8);WaitTitle $u 3
-  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-DELTA');WaitCount 4;WaitTitle $u 4
+  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-DELTA');WaitCount 4;WaitTitle $u 4
   ActivateUI $u;[IntegratedWindow]::Chord(0x2E,$false);Start-Sleep -Milliseconds 200;[IntegratedWindow]::Tap(0x1B);WaitFlags 4 1 1
   [IntegratedWindow]::Chord(0x2E,$false);Start-Sleep -Milliseconds 200;[IntegratedWindow]::Tap(0x0D);WaitFlags 1 1 1;WaitTitle $u 1
   [IntegratedWindow]::Chord(0x2E,$true);Start-Sleep -Milliseconds 200;[IntegratedWindow]::Tap(0x0D);WaitFlags 0 0 0;WaitTitle $u 0
@@ -431,7 +444,7 @@ try{
   $q=Request 'invoke' @{commandId='quick'};$children.Add([int]$q.uiPid);$u=WaitWindow $q.uiPid 'Clipboard — Quick access'
   $again=Request 'invoke' @{commandId='quick'};if($again.uiPid -ne $u.Id){throw 'Quick duplicate'}
   Screenshot $u 'quick-window'
-  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-QUICK-4');WaitCount 4
+  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-QUICK-4');WaitCount 4
   [void](Request 'shutdown')
   if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Quick host shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($u.Handle,5000) -ne 0){throw 'Quick orphan'};$u.Dispose()
@@ -481,10 +494,10 @@ try{
  $u=OpenHistory 16
  $again=Request 'invoke' @{commandId='open'};if($again.uiPid -ne $u.Id){throw 'Duplicate UI'}
  Screenshot $u 'mixed-history'
- $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-WHILE-OPEN');WaitCount 17
+ ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-WHILE-OPEN');WaitCount 17
  Sample 'on window mixed' $u
  CloseUI $u
- $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AFTER-CLOSE');WaitCount 18
+ ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AFTER-CLOSE');WaitCount 18
  $u=OpenHistory 18;CloseUI $u
  Record 'capture continues with UI open and after close' 1 'pass'
  [void](Request 'labStop');$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-STOPPED');Start-Sleep -Milliseconds 350;WaitCount 18
