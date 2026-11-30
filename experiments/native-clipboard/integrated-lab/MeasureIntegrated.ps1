@@ -1,0 +1,169 @@
+param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report)
+$ErrorActionPreference='Stop'
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Hosted Windows pwsh STA only'}
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class SyntheticClipboard {
+ [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
+ [DllImport("user32.dll")] static extern bool EmptyClipboard();
+ [DllImport("user32.dll")] static extern bool CloseClipboard();
+ [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint f,IntPtr h);
+ [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+ [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
+ [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags,UIntPtr bytes);
+ [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr h);
+ [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
+ [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr h);
+ public static uint Write(IntPtr h,string value) { return WriteBytes(h,13,Encoding.Unicode.GetBytes(value+"\0")); }
+ public static uint WriteImage(IntPtr h,byte seed) {
+  const int w=320, height=240;
+  byte[] data=new byte[40+w*height*3];
+  Array.Copy(BitConverter.GetBytes(40),0,data,0,4); Array.Copy(BitConverter.GetBytes(w),0,data,4,4);
+  Array.Copy(BitConverter.GetBytes(height),0,data,8,4); data[12]=1; data[14]=24;
+  Array.Copy(BitConverter.GetBytes(w*height*3),0,data,20,4);
+  for(int y=0;y<height;y++)for(int x=0;x<w;x++){int p=40+(y*w+x)*3;data[p]=(byte)(x%256);data[p+1]=(byte)(y%256);data[p+2]=seed;}
+  return WriteBytes(h,8,data);
+ }
+ public static uint WriteFiles(IntPtr h,byte seed) {
+  byte[] names=Encoding.Unicode.GetBytes(@"C:\AppShelf-Lab\fixture-"+seed+"-a.txt\0"+@"C:\AppShelf-Lab\fixture-"+seed+"-b.txt\0\0");
+  byte[] data=new byte[20+names.Length];data[0]=20;data[16]=1;Array.Copy(names,0,data,20,names.Length);
+  return WriteBytes(h,15,data);
+ }
+ static uint WriteBytes(IntPtr h,uint format,byte[] bytes) {
+  IntPtr mem=GlobalAlloc(2,(UIntPtr)bytes.Length); if(mem==IntPtr.Zero)throw new Exception("alloc");
+  try{
+   IntPtr p=GlobalLock(mem);if(p==IntPtr.Zero)throw new Exception("lock");
+   try{Marshal.Copy(bytes,0,p,bytes.Length);}finally{GlobalUnlock(mem);}
+   if(!OpenClipboard(h))throw new Exception("clipboard busy");
+   try{if(!EmptyClipboard()||SetClipboardData(format,mem)==IntPtr.Zero)throw new Exception("write");mem=IntPtr.Zero;}
+   finally{CloseClipboard();}
+   return GetClipboardSequenceNumber();
+  }finally{if(mem!=IntPtr.Zero)GlobalFree(mem);}
+ }
+ public static void Clean(IntPtr h,uint seq) {
+  if(seq==0||GetClipboardOwner()!=h||GetClipboardSequenceNumber()!=seq||!OpenClipboard(h))return;
+  try{if(GetClipboardOwner()==h&&GetClipboardSequenceNumber()==seq)EmptyClipboard();}finally{CloseClipboard();}
+ }
+}
+'@
+
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class IntegratedWindow{
+ [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L,T,R,B; }
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int mode);
+ [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
+'@
+[void][IntegratedWindow]::SetProcessDPIAware()
+$reportPath=[IO.Path]::GetFullPath($Report);New-Item -ItemType Directory -Force $reportPath|Out-Null
+$root=Join-Path $env:RUNNER_TEMP ('iced-lab-'+[Guid]::NewGuid().ToString('N'))
+$writer=New-Object Windows.Forms.Form;$hwnd=$writer.Handle;$last=[uint32]0
+$env:APPSHELF_LAB_OWNER="$PID";$results=[Collections.Generic.List[object]]::new();$script:id=0;$p=$null;$children=[Collections.Generic.List[int]]::new()
+function Record($metric,$value,$unit){$results.Add([pscustomobject]@{metric=$metric;value=$value;unit=$unit});Write-Host "$metric | $value $unit"}
+function ReadExact($s,[int]$n){
+ $b=[byte[]]::new($n);$offset=0
+ while($offset -lt $n){$t=$s.ReadAsync($b,$offset,$n-$offset);if(-not $t.Wait(15000)){throw 'IPC timeout'};$got=$t.Result;if($got -eq 0){throw 'IPC EOF'};$offset+=$got}
+ return ,$b
+}
+function Request([string]$method,$extra=@{}){
+ $script:id++;$request=@{id=$script:id;apiVersion=1;method=$method}
+ foreach($k in $extra.Keys){$request[$k]=$extra[$k]}
+ $bytes=[Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Compress))
+ $s=$p.StandardInput.BaseStream;$h=[BitConverter]::GetBytes([uint32]$bytes.Length);$s.Write($h,0,4);$s.Write($bytes,0,$bytes.Length);$s.Flush()
+ $o=$p.StandardOutput.BaseStream;$n=[BitConverter]::ToUInt32((ReadExact $o 4),0)
+ if($n -lt 1 -or $n -gt 65536){throw 'IPC response length'}
+ $r=[Text.Encoding]::UTF8.GetString((ReadExact $o $n))|ConvertFrom-Json
+ if($r.id -ne $script:id -or $r.apiVersion -ne 1 -or -not $r.ok){throw "Request $method failed: $($r.error)"}
+ return $r
+}
+function WaitCount([int]$expected){$s=[Diagnostics.Stopwatch]::StartNew();do{if((Request 'labCount').count -eq $expected){return};Start-Sleep -Milliseconds 50}while($s.ElapsedMilliseconds -lt 8000);throw "Expected $expected captures"}
+function WaitWindow([int]$child,[string]$title){
+ $s=[Diagnostics.Stopwatch]::StartNew();$u=[Diagnostics.Process]::GetProcessById($child)
+ do{$u.Refresh();if($u.HasExited){throw "UI exited $($u.ExitCode)"};if($u.MainWindowHandle -ne 0 -and $u.MainWindowTitle -eq $title){return $u};Start-Sleep -Milliseconds 25}while($s.ElapsedMilliseconds -lt 15000)
+ $u.Dispose();throw "UI window not ready: $title"
+}
+function OpenHistory([int]$n){
+ $r=Request 'invoke' @{commandId='open'};$children.Add([int]$r.uiPid)
+ return (WaitWindow $r.uiPid "AppShelf — Clipboard ($n)")
+}
+function CloseUI($u){
+ if(-not $u.CloseMainWindow()){throw 'UI close failed'}
+ if(-not $u.WaitForExit(5000) -or $u.ExitCode -ne 0){throw 'UI did not exit cleanly'}
+ $u.Dispose()
+ if((Request 'labStatus').historyPid -ne 0){throw 'Closed UI still registered'}
+}
+function Sample($name,$u=$null,[int]$seconds=12){
+ Start-Sleep -Seconds 4;$p.Refresh();$c0=$p.TotalProcessorTime.TotalMilliseconds;$c1=0
+ if($u){$u.Refresh();$c1=$u.TotalProcessorTime.TotalMilliseconds}
+ $s=[Diagnostics.Stopwatch]::StartNew();Start-Sleep -Seconds $seconds
+ $p.Refresh();if($p.HasExited){throw 'Host exited'}
+ $ws=$p.WorkingSet64;$priv=$p.PrivateMemorySize64;$cpu=$p.TotalProcessorTime.TotalMilliseconds-$c0
+ Record "$name host WS" ([Math]::Round($ws/1MB,2)) 'MiB'
+ Record "$name host private" ([Math]::Round($priv/1MB,2)) 'MiB'
+ if($u){$u.Refresh();if($u.HasExited){throw 'UI exited'};Record "$name UI WS" ([Math]::Round($u.WorkingSet64/1MB,2)) 'MiB';Record "$name UI private" ([Math]::Round($u.PrivateMemorySize64/1MB,2)) 'MiB';$ws+=$u.WorkingSet64;$priv+=$u.PrivateMemorySize64;$cpu+=$u.TotalProcessorTime.TotalMilliseconds-$c1}
+ Record "$name summed WS" ([Math]::Round($ws/1MB,2)) 'MiB'
+ Record "$name summed private" ([Math]::Round($priv/1MB,2)) 'MiB'
+ Record "$name summed CPU one core" ([Math]::Round(100*$cpu/$s.Elapsed.TotalMilliseconds,3)) '%'
+}
+function Screenshot($u,$name){
+ $u.Refresh();$h=$u.MainWindowHandle;[void][IntegratedWindow]::ShowWindow($h,9);[void][IntegratedWindow]::SetForegroundWindow($h);Start-Sleep -Milliseconds 500
+ if([IntegratedWindow]::GetForegroundWindow() -ne $h){throw 'Screenshot foreground unavailable'}
+ $r=New-Object IntegratedWindow+Rect;if(-not [IntegratedWindow]::GetWindowRect($h,[ref]$r)){throw 'Window rect'}
+ $b=[Drawing.Bitmap]::new(($r.R-$r.L),($r.B-$r.T));$g=[Drawing.Graphics]::FromImage($b)
+ try{$g.CopyFromScreen($r.L,$r.T,0,0,$b.Size);$b.Save((Join-Path $reportPath "$name.png"),[Drawing.Imaging.ImageFormat]::Png)}finally{$g.Dispose();$b.Dispose()}
+}
+try{
+ $exe=(Resolve-Path $Exe).Path;$psi=[Diagnostics.ProcessStartInfo]::new($exe);$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
+ $psi.RedirectStandardInput=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true;$psi.StandardInputEncoding=[Text.UTF8Encoding]::new($false,$true)
+ $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
+ $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
+ [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
+ [void](Request 'startBackground');WaitCount 0
+ if(Test-Path $root){throw 'Data created before opt-in'}
+ $u=OpenHistory 0;CloseUI $u
+ if(Test-Path $root){throw 'UI created data before opt-in'}
+ Sample 'off closed'
+ [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 0
+ for($i=1;$i -le 12;$i++){$last=[SyntheticClipboard]::Write($hwnd,"APPSHELF-LAB-$i");WaitCount $i}
+ foreach($seed in @(1,2)){$last=[SyntheticClipboard]::WriteImage($hwnd,[byte]$seed);WaitCount (12+2*$seed-1);$last=[SyntheticClipboard]::WriteFiles($hwnd,[byte]$seed);WaitCount (12+2*$seed)}
+ [void](Request 'labVerify');Record 'real captures and exact media' 16 'pass'
+ Sample 'on closed'
+ $u=OpenHistory 16
+ $again=Request 'invoke' @{commandId='open'};if($again.uiPid -ne $u.Id){throw 'Duplicate UI'}
+ Screenshot $u 'mixed-history'
+ $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-WHILE-OPEN');WaitCount 17
+ Sample 'on window mixed' $u
+ CloseUI $u
+ $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AFTER-CLOSE');WaitCount 18
+ $u=OpenHistory 18;CloseUI $u
+ Record 'capture continues with UI open and after close' 1 'pass'
+ [void](Request 'labStop');$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-STOPPED');Start-Sleep -Milliseconds 350;WaitCount 18
+ [void](Request 'labSeed');WaitCount 5000;[void](Request 'labVerify')
+ [void](Request 'labRecord')
+ $u=OpenHistory 5000;Screenshot $u 'history-5000';Sample 'on window 5000' $u;CloseUI $u
+ for($i=0;$i -lt 10;$i++){$u=OpenHistory 5000;CloseUI $u}
+ Record 'UI restart cycles' 10 'pass'
+ Sample 'on closed 5000' $null 180
+ $u=OpenHistory 5000;$uiId=$u.Id
+ [void](Request 'shutdown')
+ if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Host shutdown failed'}
+ if(-not $u.WaitForExit(5000)){throw 'Orphan UI on shutdown'}
+ $u.Dispose();Record 'shutdown with UI open' 1 'pass'
+ Record 'acceptance' 1 'pass'
+}finally{
+ if($p){if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};if($err){$err.GetAwaiter().GetResult()|Set-Content -Encoding utf8 (Join-Path $reportPath 'stderr.txt')};$p.Dispose()}
+ foreach($child in $children){$orphan=Get-Process -Id $child -ErrorAction SilentlyContinue;if($orphan -and $orphan.ProcessName -eq 'clipboard_integrated_ui'){Stop-Process -Id $child -Force -ErrorAction SilentlyContinue}}
+ [SyntheticClipboard]::Clean($hwnd,$last);$writer.Dispose()
+ Remove-Item Env:APPSHELF_LAB_OWNER -ErrorAction SilentlyContinue
+ if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
+ $results|ConvertTo-Json -Depth 4|Set-Content -Encoding utf8 (Join-Path $reportPath 'results.json')
+}

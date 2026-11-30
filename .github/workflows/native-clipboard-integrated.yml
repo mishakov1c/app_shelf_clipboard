@@ -1,0 +1,70 @@
+name: Experimental integrated Rust Iced plugin
+on:
+  push:
+    branches: ['experiment/native-clipboard-benchmark']
+    paths:
+      - 'experiments/native-clipboard/integrated-lab/**'
+      - '.github/workflows/native-clipboard-integrated.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integrated:
+    if: github.ref == 'refs/heads/experiment/native-clipboard-benchmark'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: experiments/native-clipboard/integrated-lab
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/app_shelf
+          ref: ea7bd499a08ca3f9cfebed2c66d7d5c27c9c00d5
+          path: host
+          persist-credentials: false
+      - name: Build separate host and Iced UI
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed' }
+          rustc +stable --version
+          cargo +stable test --release --bin clipboard_integrated_host
+          if ($LASTEXITCODE -ne 0) { throw 'Host unit tests failed' }
+          cargo +stable build --release --locked --bin clipboard_integrated_host
+          if ($LASTEXITCODE -ne 0) { throw 'Host build failed' }
+          cargo +stable build --release --locked --features ui --bin clipboard_integrated_ui
+          if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
+          Get-Item target/release/clipboard_integrated_*.exe | Select-Object Name,Length | Format-Table
+      - name: Framed protocol regression
+        shell: powershell
+        run: .\ProtocolSmoke.ps1 -Exe target/release/clipboard_integrated_host.exe -Utf8ParentInput
+      - name: Actual AppShelf install and child lifecycle
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $package=Join-Path $env:RUNNER_TEMP 'iced-lab.asplugin'
+          $zip=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
+          try {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path plugin.json).Path,'plugin.json')
+            foreach($name in @('clipboard_integrated_host.exe','clipboard_integrated_ui.exe')){
+              [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path "target/release/$name").Path,"bin/$name")
+            }
+          } finally {$zip.Dispose()}
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File HostRuntime.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package
+          if($LASTEXITCODE -ne 0){throw 'AppShelf host lifecycle failed'}
+      - name: Integrated capture and process-tree resource workload
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report"
+          if($LASTEXITCODE -ne 0){throw 'Integrated capture failed'}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integrated-lab-report
+          path: ${{ runner.temp }}/integrated-report/
+          if-no-files-found: warn

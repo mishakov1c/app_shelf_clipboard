@@ -1,0 +1,21 @@
+[package]
+name = "clipboard_integrated_lab"
+version = "0.0.1"
+edition = "2021"
+[features]
+ui = ["dep:iced"]
+[dependencies]
+serde = "=1.0.219"
+serde_json = "=1.0.140"
+iced = { version = "=0.13.1", optional = true, default-features = false, features = ["tiny-skia", "image", "fira-sans"] }
+[[bin]]
+name = "clipboard_integrated_host"
+path = "src/bin/host.rs"
+[[bin]]
+name = "clipboard_integrated_ui"
+path = "src/bin/ui.rs"
+required-features = ["ui"]
+[profile.release]
+opt-level = 3
+strip = true
+panic = "abort"

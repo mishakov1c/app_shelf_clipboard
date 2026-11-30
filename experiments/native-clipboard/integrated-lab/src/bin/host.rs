@@ -1,0 +1,207 @@
+// Integrated CI-only host: verified API framing + synthetic capture + child Iced UI.
+use clipboard_integrated_lab::{self as storage,Store};
+use std::{path::PathBuf,process::{Child,Command,Stdio},os::windows::process::CommandExt,time::{Duration,Instant}};
+use serde::{de::{self, MapAccess, Visitor}, Deserialize, Deserializer};
+use serde_json::{json, Map, Value};
+use std::{ffi::c_void, fmt, io::{self, Read, Write}, path::Path, ptr::{null, null_mut}, sync::mpsc, thread};
+type Hwnd = *mut c_void;
+#[repr(C)] struct Point { x:i32, y:i32 }
+#[repr(C)] struct Msg { hwnd:Hwnd, message:u32, wparam:usize, lparam:isize, time:u32, pt:Point, private:u32 }
+#[repr(C)] struct WndClass { style:u32, proc:extern "system" fn(Hwnd,u32,usize,isize)->isize, cls:i32,wnd:i32,instance:Hwnd,icon:Hwnd,cursor:Hwnd,background:Hwnd,menu:*const u16,name:*const u16 }
+#[link(name="user32")] extern "system" {
+ fn RegisterClassW(c:*const WndClass)->u16;
+ fn CreateWindowExW(ex:u32,class:*const u16,title:*const u16,style:u32,x:i32,y:i32,w:i32,h:i32,parent:Hwnd,menu:Hwnd,instance:Hwnd,param:*mut c_void)->Hwnd;
+ fn DefWindowProcW(h:Hwnd,m:u32,w:usize,l:isize)->isize;
+ fn ShowWindow(h:Hwnd,n:i32)->i32;
+ fn SetForegroundWindow(h:Hwnd)->i32;
+ fn EnumWindows(f:extern "system" fn(Hwnd,isize)->i32,l:isize)->i32;
+ fn GetWindowThreadProcessId(h:Hwnd,p:*mut u32)->u32;
+ fn IsWindowVisible(h:Hwnd)->i32;
+ fn AddClipboardFormatListener(h:Hwnd)->i32;
+ fn RemoveClipboardFormatListener(h:Hwnd)->i32;
+ fn DestroyWindow(h:Hwnd)->i32;
+ fn GetMessageW(m:*mut Msg,h:Hwnd,min:u32,max:u32)->i32;
+ fn TranslateMessage(m:*const Msg)->i32;
+ fn DispatchMessageW(m:*const Msg)->isize;
+ fn PostMessageW(h:Hwnd,m:u32,w:usize,l:isize)->i32;
+}
+#[link(name="kernel32")] extern "system" { fn GetModuleHandleW(s:*const u16)->Hwnd; }
+const ID:&str="mishakov1c.clipboard.icedlab";
+const VERSION:&str="0.0.1";
+const REQUEST:u32=0x8001;
+const MAX_FRAME:usize=65536;
+fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(Some(0)).collect()}
+extern "system" fn wndproc(h:Hwnd,m:u32,w:usize,l:isize)->isize { unsafe {
+ if m==0x10 || (m==0x111 && (w&0xffff)==101) { ShowWindow(h,0); return 0; }
+ DefWindowProcW(h,m,w,l)
+}}
+struct Envelope(Map<String,Value>);
+impl<'de> Deserialize<'de> for Envelope {
+ fn deserialize<D:Deserializer<'de>>(d:D)->Result<Self,D::Error>{
+  struct V;
+  impl<'de> Visitor<'de> for V {
+   type Value=Envelope;
+   fn expecting(&self,f:&mut fmt::Formatter)->fmt::Result{f.write_str("unique-key JSON object")}
+   fn visit_map<A:MapAccess<'de>>(self,mut m:A)->Result<Envelope,A::Error>{
+    let mut values=Map::new();
+    while let Some((k,v))=m.next_entry::<String,Value>()?{
+     if values.insert(k,v).is_some(){return Err(de::Error::custom("duplicate field"));}
+    }
+    Ok(Envelope(values))
+   }
+  }
+  d.deserialize_map(V)
+ }
+}
+fn depth(v:&Value,n:usize)->bool {
+ if n>24{return false;}
+ match v {Value::Object(m)=>m.values().all(|v|depth(v,n+1)),Value::Array(a)=>a.iter().all(|v|depth(v,n+1)),_=>true}
+}
+fn read_frame(r:&mut impl Read)->io::Result<Option<Envelope>>{
+ let mut h=[0u8;4];if r.read(&mut h[..1])?==0{return Ok(None);}
+ r.read_exact(&mut h[1..])?;
+ let n=u32::from_le_bytes(h) as usize;
+ if n==0||n>MAX_FRAME{return Err(io::ErrorKind::InvalidData.into());}
+ let mut b=vec![0;n];r.read_exact(&mut b)?;
+ let e:Envelope=serde_json::from_slice(&b).map_err(|_|io::ErrorKind::InvalidData)?;
+ if !e.0.values().all(|v|depth(v,1)){return Err(io::ErrorKind::InvalidData.into());}
+ Ok(Some(e))
+}
+fn write_frame(w:&mut impl Write,v:&Value)->io::Result<()>{
+ let b=serde_json::to_vec(v).map_err(|_|io::ErrorKind::InvalidData)?;
+ if b.is_empty()||b.len()>MAX_FRAME{return Err(io::ErrorKind::InvalidData.into());}
+ w.write_all(&(b.len() as u32).to_le_bytes())?;w.write_all(&b)?;w.flush()
+}
+fn field<'a>(m:&'a Map<String,Value>,k:&str)->Option<&'a str>{m.get(k)?.as_str()}
+fn localized(en:bool,ru:&'static str,english:&'static str)->&'static str{if en{english}else{ru}}
+struct Session{last_id:i64,greeted:bool,started:bool,en:bool,path:Option<PathBuf>}
+impl Session {
+ fn accept(&mut self,m:&Map<String,Value>)->Option<(Value,Action)>{
+  let id=m.get("id")?.as_i64()?;
+  if id<=self.last_id||m.get("apiVersion")?.as_i64()!=Some(1){return None;}
+  self.last_id=id;
+  let method=field(m,"method")?;
+  if !self.greeted {
+   if method!="hello"||field(m,"pluginId")?!=ID||field(m,"pluginVersion")?!=VERSION||!Path::new(field(m,"dataDirectory")?).is_absolute(){return None;}
+   self.en=field(m,"locale")?.to_ascii_lowercase().starts_with("en");
+   self.path=Some(PathBuf::from(field(m,"dataDirectory")?).join("lab-history.sqlite"));
+   self.greeted=true;
+   return Some((json!({"apiVersion":1,"id":id,"ok":true,"pluginId":ID,"pluginVersion":VERSION,"commands":[{"id":"open","label":localized(self.en,"История буфера","Clipboard history")}]}),Action::None));
+  }
+  let action=match method {
+   "ping"=>Action::None,
+   "shutdown"=>Action::Shutdown,
+   "startBackground" if !self.started=>{self.started=true;Action::None},
+   "invoke" if field(m,"commandId")==Some("open")=>Action::History,
+   "settings"=>Action::Settings,
+   "labRecord"=>Action::Record,
+   "labStop"=>Action::Stop,
+   "labCount"=>Action::Count,
+   "labVerify"=>Action::Verify,
+   "labSeed"=>Action::Seed,
+   "labStatus"=>Action::Status,
+   _=>return Some((json!({"apiVersion":1,"id":id,"ok":false,"error":localized(self.en,"Команда не поддерживается.","Unsupported command.")}),Action::None))
+  };
+  Some((json!({"apiVersion":1,"id":id,"ok":true}),action))
+ }
+}
+enum Action{None,Shutdown,History,Settings,Record,Stop,Count,Verify,Seed,Status}
+struct WindowSearch{pid:u32,hwnd:Hwnd}
+extern "system" fn find_window(h:Hwnd,l:isize)->i32{unsafe{
+ let search=&mut *(l as *mut WindowSearch);let mut pid=0;GetWindowThreadProcessId(h,&mut pid);
+ if pid==search.pid&&IsWindowVisible(h)!=0{search.hwnd=h;0}else{1}
+}}
+fn restore(pid:u32){unsafe{
+ let mut s=WindowSearch{pid,hwnd:null_mut()};EnumWindows(find_window,&mut s as *mut _ as isize);
+ if !s.hwnd.is_null(){ShowWindow(s.hwnd,9);SetForegroundWindow(s.hwnd);}
+}}
+#[derive(Default)]struct UiChild(Option<Child>);
+impl UiChild{
+ fn pid(&mut self)->Result<u32,String>{
+  if let Some(c)=self.0.as_mut(){if c.try_wait().map_err(|_|"UI status")?.is_none(){return Ok(c.id());}}
+  self.0=None;Ok(0)
+ }
+ fn show(&mut self,path:&Path,en:bool,settings:bool)->Result<u32,String>{
+  let pid=self.pid()?;if pid!=0{restore(pid);return Ok(pid);}
+  let exe=std::env::current_exe().map_err(|_|"host exe")?.with_file_name("clipboard_integrated_ui.exe");
+  let child=Command::new(exe).env("APPSHELF_ICED_LAB_DB",path).arg(if en{"--en"}else{"--ru"}).arg(if settings{"--settings"}else{"--history"})
+   .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).creation_flags(0x08000000).spawn().map_err(|_|"UI spawn")?;
+  let pid=child.id();self.0=Some(child);Ok(pid)
+ }
+}
+impl Drop for UiChild{fn drop(&mut self){
+ if let Some(mut c)=self.0.take(){drop(c.stdin.take());let until=Instant::now()+Duration::from_millis(600);
+  while Instant::now()<until{if matches!(c.try_wait(),Ok(Some(_))){return;}thread::sleep(Duration::from_millis(20));}
+  let _=c.kill();let _=c.wait();
+ }
+}}
+fn lab_path(path:&Path)->bool{
+ // Only a new file beneath the runner's disposable temp or local profile.
+ let roots=[std::env::var_os("RUNNER_TEMP").map(PathBuf::from),std::env::var_os("LOCALAPPDATA").map(PathBuf::from)];
+ path.file_name().and_then(|p|p.to_str())==Some("lab-history.sqlite")&&
+ !path.components().any(|p|matches!(p,std::path::Component::ParentDir))&&roots.into_iter().flatten().any(|r|path.starts_with(r))
+}
+fn main(){
+ if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||std::env::var("RUNNER_OS").as_deref()!=Ok("Windows"){std::process::exit(2);}
+ unsafe{
+  let instance=GetModuleHandleW(null());let class=wide("AppShelfRustHostLab");
+  let wc=WndClass{style:0,proc:wndproc,cls:0,wnd:0,instance,icon:null_mut(),cursor:null_mut(),background:6usize as Hwnd,menu:null(),name:class.as_ptr()};
+  if RegisterClassW(&wc)==0{std::process::exit(3);}
+  let dispatcher=CreateWindowExW(0,class.as_ptr(),wide("").as_ptr(),0,0,0,0,0,(-3isize) as Hwnd,null_mut(),instance,null_mut());
+  if dispatcher.is_null(){std::process::exit(3);}
+  let (tx,rx)=mpsc::channel::<Option<Envelope>>();let handle=dispatcher as usize;
+  thread::spawn(move||{
+   let mut input=io::stdin().lock();
+   loop{let request=read_frame(&mut input).ok().flatten();let end=request.is_none();
+    if tx.send(request).is_err(){break;}
+    if PostMessageW(handle as Hwnd,REQUEST,0,0)==0||end{break;}
+   }
+  });
+  let mut session=Session{last_id:0,greeted:false,started:false,en:false,path:None};
+  let mut history=UiChild::default();let mut settings=UiChild::default();let mut output=io::stdout().lock();
+  let owner=std::env::var("APPSHELF_LAB_OWNER").ok().and_then(|s|s.parse::<u32>().ok()).filter(|p|*p>0);
+  let mut recording=false;let mut store:Option<Store>=None;
+  let mut msg:Msg=std::mem::zeroed();
+  loop{
+   if GetMessageW(&mut msg,null_mut(),0,0)<=0{break;}
+   if msg.message==0x031d && msg.hwnd==dispatcher && recording{if let (Some(s),Some(pid))=(&store,owner){storage::capture(dispatcher,pid,s);}continue;}
+   if msg.message!=REQUEST||msg.hwnd!=dispatcher{TranslateMessage(&msg);DispatchMessageW(&msg);continue;}
+   let Ok(Some(Envelope(m)))=rx.try_recv() else{break;};
+   let Some((mut response,action))=session.accept(&m) else{break;};
+   let result=(||->Result<(),String>{
+    let path=session.path.as_ref().ok_or("no hello")?;
+    match action{
+     Action::History|Action::Settings=>{
+      if !lab_path(path){return Err("invalid lab path".into());}
+      let pid=if matches!(action,Action::History){history.show(path,session.en,false)?}else{settings.show(path,session.en,true)?};
+      response["uiPid"]=json!(pid);
+     },
+     Action::Record=>{
+      if !session.started||owner.is_none()||!lab_path(path){return Err("synthetic opt-in unavailable".into());}
+      if store.is_none(){
+       std::fs::create_dir_all(path.parent().ok_or("path")?).map_err(|_|"directory")?;
+       if path.exists(){return Err("existing lab database rejected".into());}
+       store=Some(Store::open(path.to_str().ok_or("path")?)?);
+      }
+      if !recording{if AddClipboardFormatListener(dispatcher)==0{return Err("listener".into());}recording=true;}
+     },
+     Action::Stop=>{if recording{RemoveClipboardFormatListener(dispatcher);recording=false;}},
+     Action::Count=>{response["count"]=json!(store.as_ref().map(|s|s.count()).transpose()?.unwrap_or(0));},
+     Action::Verify=>{store.as_ref().ok_or("no database")?.verify_media()?;},
+     Action::Seed=>{if recording{return Err("stop before seed".into());}store.as_ref().ok_or("no database")?.seed()?;},
+     Action::Status=>{response["historyPid"]=json!(history.pid()?);response["settingsPid"]=json!(settings.pid()?);response["recording"]=json!(recording);},
+     _=>{}
+    }Ok(())
+   })();
+   if let Err(e)=result{response["ok"]=json!(false);response["error"]=json!(e);}
+   if write_frame(&mut output,&response).is_err()||matches!(action,Action::Shutdown){break;}
+  }
+  if recording{RemoveClipboardFormatListener(dispatcher);}drop(history);drop(settings);drop(store);DestroyWindow(dispatcher);
+ }
+}
+#[cfg(test)] mod tests{
+ use super::*;
+ fn frame(s:&str)->Vec<u8>{let mut b=(s.len() as u32).to_le_bytes().to_vec();b.extend(s.as_bytes());b}
+ #[test] fn framing(){let b=frame(r#"{"id":1,"apiVersion":1,"method":"ping"}"#);assert!(read_frame(&mut &b[..]).unwrap().is_some());assert!(read_frame(&mut &[][..]).unwrap().is_none());for b in [vec![0;4],65537u32.to_le_bytes().to_vec(),vec![8,0,0,0,b'{'],frame(r#"{"id":1,"id":2}"#),frame("[]"),frame("{\"x\":1} garbage")]{assert!(read_frame(&mut &b[..]).is_err());}}
+ #[test] fn response(){let mut b=Vec::new();write_frame(&mut b,&json!({"id":1})).unwrap();assert_eq!(u32::from_le_bytes(b[..4].try_into().unwrap()) as usize,b.len()-4);}
+}
