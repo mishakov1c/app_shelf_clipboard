@@ -71,3 +71,7 @@ The explicitly authorized release commit uses the same integrated CI to produce 
 ### Session capture diagnostics
 
 Settings can request or reset a bounded in-memory snapshot through the existing private child pipe. Counters distinguish new save vs dedup refresh, repeated Windows notifications, changed sequence/owner, excluded or unknown owner/foreground, privacy markers, malformed/unsupported format, unavailable data, size limit, busy after retry, storage failure. The latest 12 results carry only epoch milliseconds and reason. No file, names, contents, hashes or new public IPC methods. Counts describe received notifications, not missed Windows notifications; maintenance errors may also count as storage errors. Existing capture/exclusion rules are intentionally unchanged. Hosted regression checks exact new saves, duplicates and privacy/format/foreground classifications.
+
+### Dark-only visual style
+
+The Iced windows now use a fixed AppShelf-inspired dark navy palette. The obsolete light/dark toggle is removed; legacy saved theme preference is ignored and normalized to dark on save. Rounded 9 px buttons, inputs and pick lists; 12 px navy panels; selected rows have a subtle blue accent and border instead of flat gray. Existing window size/preview preferences and keyboard behavior remain. Visual workstation acceptance is still required.

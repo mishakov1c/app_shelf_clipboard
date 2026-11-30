@@ -1,6 +1,6 @@
 use clipboard_integrated_lab::{self as storage,Store,Row,Detail};
-use iced::{Element,Length,Theme,Task};
-use iced::widget::{button,column,container,image,row,scrollable,text,text_input,Column};
+use iced::{Element,Length,Theme,Task,Color,Background,Border};
+use iced::widget::{button as button_widget,column,container,image,row,scrollable,text,text_input,Column};
 use std::{io::{Read,Write},path::{Path,PathBuf},time::Duration,sync::{mpsc,Mutex,OnceLock}};
 type DiagnosticReply=(storage::diagnostics::Diagnostics,bool,bool);
 static HOTKEY_RX:OnceLock<Mutex<mpsc::Receiver<(u32,u32,Option<DiagnosticReply>)>>>=OnceLock::new();
@@ -9,11 +9,45 @@ const HOTKEYS:[u32;5]=[0,0x56,0x42,0x4a,0x48];
 fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json"}else if quick{"quick.json"}else{"manager.json"}}
 fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if quick{460.0}else{900.0},height:if quick{500.0}else{600.0}};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
 const PAGE:usize=100;
+fn color(r:u8,g:u8,b:u8)->Color{Color::from_rgb8(r,g,b)}
+fn app_theme()->Theme{
+ Theme::custom("AppShelf dark".into(),iced::theme::Palette{
+  background:color(16,22,34),text:color(225,234,249),primary:color(130,177,250),success:color(110,195,155),danger:color(226,112,123)
+ })
+}
+fn normal_button(t:&Theme,status:button_widget::Status)->button_widget::Style{
+ use button_widget::Status::*;
+ let mut s=button_widget::secondary(t,status);
+ s.background=Some(Background::Color(match status{Active=>color(36,49,69),Hovered=>color(48,65,90),Pressed=>color(29,41,59),Disabled=>color(26,36,51)}));
+ s.text_color=if matches!(status,Disabled){color(119,134,155)}else{color(225,234,249)};
+ s.border=Border{radius:9.0.into(),width:1.0,color:color(56,73,99)};s
+}
+fn selected_button(t:&Theme,status:button_widget::Status)->button_widget::Style{
+ let mut s=normal_button(t,status);
+ if !matches!(status,button_widget::Status::Disabled){
+  s.background=Some(Background::Color(if matches!(status,button_widget::Status::Hovered){color(53,83,126)}else{color(42,65,102)}));
+  s.border.color=color(113,159,230);
+ }
+ s
+}
+fn button<'a>(content:impl Into<Element<'a,Message>>)->button_widget::Button<'a,Message>{
+ button_widget(content).padding([7,12]).style(normal_button)
+}
+fn panel_style(t:&Theme)->container::Style{
+ let mut s=container::rounded_box(t);s.background=Some(Background::Color(color(23,32,48)));
+ s.border=Border{radius:12.0.into(),width:1.0,color:color(49,65,88)};s
+}
+fn input_style(t:&Theme,status:text_input::Status)->text_input::Style{
+ let mut s=text_input::default(t,status);s.background=Background::Color(color(20,29,44));s.border.radius=9.0.into();s
+}
+fn pick_style(t:&Theme,status:iced::widget::pick_list::Status)->iced::widget::pick_list::Style{
+ let mut s=iced::widget::pick_list::default(t,status);s.background=Background::Color(color(36,49,69));s.border.radius=9.0.into();s
+}
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
 struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
-#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
+#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
@@ -23,7 +57,7 @@ impl App{
  fn with_path(path:PathBuf,en:bool,settings:bool,quick:bool)->Self{
   let prefs=preferences(&path,settings,quick);
   let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
-  let mut a=Self{path,en,settings,quick,dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
+  let mut a=Self{path,en,settings,quick,dark:true,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
   a.check_revision();a.reload();a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
@@ -43,7 +77,7 @@ impl App{
   if !self.dirty{return;}
   // Resizing a passive, empty window must not create a data directory.
   if !self.path.parent().is_some_and(|p|p.exists()){return;}
-  self.prefs.dark=self.dark;self.prefs.preview=self.show_preview;
+  self.prefs.dark=true;self.prefs.preview=self.show_preview;
   match storage::preferences::save(&self.path,prefs_name(self.settings,self.quick),&self.prefs){Ok(())=>self.dirty=false,Err(e)=>{self.error=e;self.dirty=false;}}
  }
  fn paste(&mut self,plain:bool)->bool{
@@ -151,7 +185,7 @@ impl App{
   match m{
    Message::Query(q)=>{self.query=q.chars().take(256).collect();self.reload();},Message::Filter(f)=>{self.filter=f;self.reload();},Message::Select(id)=>self.select(Some(id)),
    Message::Page(d)=>{self.page=(self.page as i32+d).clamp(0,self.pages() as i32-1) as usize;self.load_page();},
-   Message::Theme=>{self.dark=!self.dark;self.dirty=true;self.persist();},Message::Refresh=>{self.refresh_preserving();if self.settings{self.recording_request(0x102);}},
+   Message::Refresh=>{self.refresh_preserving();if self.settings{self.recording_request(0x102);}},
    Message::Flag(k,a,v)=>{self.confirm=None;self.modify(k,a,v);},
    Message::Ask(c)=>self.confirm=Some(c),Message::Cancel=>self.confirm=None,
    Message::Apply=>{if let Some(c)=self.confirm.take(){match c{Confirm::Delete(k)=>self.modify(k,2,false),Confirm::Clear(all)=>self.modify([0;32],if all{4}else{3},false)}}},
@@ -198,24 +232,23 @@ impl App{
    Busy=>self.t("Буфер занят после повторов","Clipboard busy after retries"),StorageError=>self.t("Ошибка хранения","Storage error")
   }
  }
- fn theme(&self)->Theme{if self.dark{Theme::Dark}else{Theme::Light}}
+ fn theme(&self)->Theme{app_theme()}
  fn kind<'a>(&self,k:&'a str)->&'a str{match k{"text"=>self.t("Текст","Text"),"image"=>self.t("Изображение","Image"),"files"=>self.t("Файлы","Files"),_=>k}}
  fn view(&self)->Element<'_,Message>{
-  let theme=button(if self.dark{self.t("Светлая","Light")}else{self.t("Тёмная","Dark")}).on_press(Message::Theme);
   let refresh=button(self.t("Обновить","Refresh")).on_press(Message::Refresh);
   if self.settings{
    let names=[self.t("Отключено","Disabled"),"Ctrl+Shift+V","Ctrl+Shift+B","Ctrl+Shift+J","Ctrl+Shift+H"];
-   let mut body=column![row![text(self.t("Настройки буфера обмена","Clipboard settings")).size(24).width(Length::Fill),theme],text(if storage::CANDIDATE{self.t("История хранится локально без шифрования. Не копируйте секреты при включённой записи.","History is stored locally without encryption. Do not copy secrets while recording.")}else{self.t("Экспериментальный режим. Только тестовые данные.","Experiment. Synthetic data only.")}).size(17),text(format!("{}: {}",self.t("Записей","Entries"),self.rows.len())),refresh,text(self.t("Горячая клавиша быстрого доступа","Quick access shortcut"))].spacing(16);
+   let mut body=column![row![text(self.t("Настройки буфера обмена","Clipboard settings")).size(24).width(Length::Fill)],text(if storage::CANDIDATE{self.t("История хранится локально без шифрования. Не копируйте секреты при включённой записи.","History is stored locally without encryption. Do not copy secrets while recording.")}else{self.t("Экспериментальный режим. Только тестовые данные.","Experiment. Synthetic data only.")}).size(17),text(format!("{}: {}",self.t("Записей","Entries"),self.rows.len())),refresh,text(self.t("Горячая клавиша быстрого доступа","Quick access shortcut"))].spacing(16);
    if let Some(key)=self.hotkey{
     let current=names[HOTKEYS.iter().position(|k|*k==key).unwrap_or(0)];
-    if self.hotkey_pending{body=body.push(text(self.t("Применение…","Applying…")));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::Hotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])));}
+    if self.hotkey_pending{body=body.push(text(self.t("Применение…","Applying…")));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::Hotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])).style(pick_style));}
    }else{body=body.push(text(self.t("Настройка недоступна вне тестового стенда","Unavailable outside the test harness")));}
    if self.hotkey.is_some(){
     body=body.push(text(if self.record_fault{self.t("Запись остановлена из-за ошибки","Recording stopped on error")}else if self.recording{self.t("Запись включена","Recording on")}else{self.t("Запись выключена","Recording off")}));
     let change=if self.recording{false}else{true};
     body=body.push(button(if change{if storage::CANDIDATE{self.t("Разрешить запись до закрытия плагина","Allow recording for this session")}else{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")}}else{self.t("Приостановить запись","Pause recording")}).on_press_maybe((!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending).then_some(Message::Recording(change))));
     body=body.push(text(self.t("Дополнительные исключения (имена EXE через ;)","Additional exclusions (EXE names separated by ;)")).size(13));
-    let field=text_input("example.exe; other.exe",&self.exclusions).id(exclusions_id());
+    let field=text_input("example.exe; other.exe",&self.exclusions).id(exclusions_id()).style(input_style);
     let field=if self.privacy_pending{field}else{field.on_input(Message::Exclusions)};
     body=body.push(row![field,button(self.t("Сохранить","Save")).on_press_maybe((!self.privacy_pending&&!self.record_pending&&!self.hotkey_pending).then_some(Message::SaveExclusions))].spacing(8));
     if storage::privacy::Policy::load(&self.path).is_err(){body=body.push(text(self.t("Настройки приватности повреждены. Сохраните корректный список.","Privacy settings damaged. Save a valid list.")).size(12));}
@@ -231,7 +264,7 @@ impl App{
      body=body.push(text(format!("{}: {}",self.t("Всего результатов","Total outcomes"),d.total())));
      for o in storage::diagnostics::Outcome::ALL{body=body.push(text(format!("{}: {}",self.outcome_label(o),d.counts[o as usize])).size(13));}
      body=body.push(text(self.t("Последние события (сначала новые)","Recent events (newest first)")).size(15));
-     for e in d.recent.iter().rev(){body=body.push(text(format!("{} — {}",e.at,self.outcome_label(e.outcome))).size(12));}
+     for e in d.recent.iter().rev(){body=body.push(text(format!("{} {} — {}",(storage::storage::now_ms().saturating_sub(e.at)/1000).max(0),self.t("сек. назад","sec ago"),self.outcome_label(e.outcome))).size(12));}
     }
    }
    body=body.push(text(self.t("Ctrl+1–5 — выбор сочетания","Ctrl+1–5 — select shortcut")).size(12)).push(text(&self.notice)).push(text(&self.error));
@@ -240,20 +273,20 @@ impl App{
   if self.quick{
    let mut items=Column::new().spacing(5);
    for r in &self.rows{
-    items=items.push(button(column![text(&r.title).size(15),text(&r.source).size(11)].spacing(3)).width(Length::Fill).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){button::primary}else{button::secondary}));
+    items=items.push(button(column![text(&r.title).size(15),text(&r.source).size(11)].spacing(3)).width(Length::Fill).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){selected_button}else{normal_button}));
    }
-   return container(column![row![text(self.t("Быстрый доступ","Quick access")).size(22).width(Length::Fill),refresh],text_input(self.t("Поиск в истории","Search history"),&self.query).id(search_id()).on_input(Message::Query),scrollable(items).height(Length::Fill),text(if self.target.is_some(){self.t("Ctrl+Enter — вставить, Ctrl+Shift+Enter — только текст","Ctrl+Enter — paste, Ctrl+Shift+Enter — plain text")}else{if storage::CANDIDATE{self.t("До 100 записей · копирование","Up to 100 entries · copy")}else{self.t("До 100 записей · тестовое копирование","Up to 100 entries · test copy")}}).size(12),row![button(self.t("Вставить","Paste")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(false))),button(self.t("Вставить текст","Paste text")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(true)))].spacing(6),text(&self.notice).size(12),text(&self.error).size(12),row![button(self.t("Копировать","Copy")).on_press_maybe(self.selected_key().map(|_|Message::Copy(false))),button(self.t("Только текст","Plain text")).on_press_maybe(self.selected_key().map(|_|Message::Copy(true))),button(self.t("Закрыть","Close")).on_press(Message::Close)].spacing(6)].spacing(10)).padding(14).width(Length::Fill).height(Length::Fill).into();
+   return container(column![row![text(self.t("Быстрый доступ","Quick access")).size(22).width(Length::Fill),refresh],text_input(self.t("Поиск в истории","Search history"),&self.query).id(search_id()).on_input(Message::Query).style(input_style),scrollable(items).height(Length::Fill),text(if self.target.is_some(){self.t("Ctrl+Enter — вставить, Ctrl+Shift+Enter — только текст","Ctrl+Enter — paste, Ctrl+Shift+Enter — plain text")}else{if storage::CANDIDATE{self.t("До 100 записей · копирование","Up to 100 entries · copy")}else{self.t("До 100 записей · тестовое копирование","Up to 100 entries · test copy")}}).size(12),row![button(self.t("Вставить","Paste")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(false))),button(self.t("Вставить текст","Paste text")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(true)))].spacing(6),text(&self.notice).size(12),text(&self.error).size(12),row![button(self.t("Копировать","Copy")).on_press_maybe(self.selected_key().map(|_|Message::Copy(false))),button(self.t("Только текст","Plain text")).on_press_maybe(self.selected_key().map(|_|Message::Copy(true))),button(self.t("Закрыть","Close")).on_press(Message::Close)].spacing(6)].spacing(10)).padding(14).width(Length::Fill).height(Length::Fill).into();
   }
-  let header=row![text(self.t("История буфера","Clipboard history")).size(24).width(Length::Fill),refresh,theme,button(if self.show_preview{self.t("Скрыть просмотр","Hide preview")}else{self.t("Показать просмотр","Show preview")}).on_press(Message::TogglePreview)].spacing(8);
+  let header=row![text(self.t("История буфера","Clipboard history")).size(24).width(Length::Fill),refresh,button(if self.show_preview{self.t("Скрыть просмотр","Hide preview")}else{self.t("Показать просмотр","Show preview")}).on_press(Message::TogglePreview)].spacing(8);
   let names=[self.t("Всё","All"),self.t("Текст","Text"),self.t("Изображения","Images"),self.t("Файлы","Files"),self.t("Избранное","Favorites"),self.t("Закреплённые","Pinned"),self.t("Ссылки","Links"),"HTML","RTF"];
-  let filters=iced::widget::pick_list(names.to_vec(),Some(names[self.filter]),move |label|Message::Filter(names.iter().position(|s|*s==label).unwrap_or(0)));
+  let filters=iced::widget::pick_list(names.to_vec(),Some(names[self.filter]),move |label|Message::Filter(names.iter().position(|s|*s==label).unwrap_or(0))).style(pick_style);
   let mut rows=Column::new().spacing(4);
   for i in self.range(){let r=&self.rows[i];
    let thumb:Element<'_,Message>=if let Some(handle)=self.thumbs.get(&r.id){image(handle.clone()).width(52).height(40).into()}else{container(text(self.kind(&r.kind)).size(11)).width(52).height(40).center_x(52).center_y(40).into()};
    let label=column![text(&r.title).size(14),text(format!("{}{}{}",self.kind(&r.kind),if r.pinned{self.t("  • Закреплено","  • Pinned")}else{""},if r.favorite{"  ★"}else{""})).size(11)].spacing(3);
-   rows=rows.push(button(row![thumb,label].spacing(8).align_y(iced::Alignment::Center)).width(Length::Fill).height(54).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){button::primary}else{button::secondary}));
+   rows=rows.push(button(row![thumb,label].spacing(8).align_y(iced::Alignment::Center)).width(Length::Fill).height(54).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){selected_button}else{normal_button}));
   }
-  let list=container(scrollable(rows).height(Length::Fill)).padding(6).width(if self.show_preview{Length::Fixed(390.0)}else{Length::Fill}).height(Length::Fill).style(container::rounded_box);
+  let list=container(scrollable(rows).height(Length::Fill)).padding(6).width(if self.show_preview{Length::Fixed(390.0)}else{Length::Fill}).height(Length::Fill).style(panel_style);
   let mut preview=column![text(self.t("Предпросмотр","Preview")).size(20)].spacing(12);
   if let Some(r)=self.selected.and_then(|id|self.rows.iter().find(|r|r.id==id)){
    preview=preview.push(row![button(if r.pinned{self.t("Открепить","Unpin")}else{self.t("Закрепить","Pin")}).on_press(Message::Flag(r.key,0,!r.pinned)),
@@ -268,16 +301,16 @@ impl App{
   if let Some(r)=self.selected.and_then(|id|self.rows.iter().find(|r|r.id==id)){
    preview=preview.push(text(format!("{} · {} {}",r.source,r.bytes,self.t("байт","bytes"))).size(12));
   }
-  if !self.formats.is_empty(){preview=preview.push(iced::widget::pick_list(self.formats.clone(),self.chosen.clone(),Message::Format));}
+  if !self.formats.is_empty(){preview=preview.push(iced::widget::pick_list(self.formats.clone(),self.chosen.clone(),Message::Format).style(pick_style));}
   if self.selected_key().is_some(){preview=preview.push(row![button(self.t("Копировать","Copy")).on_press(Message::Copy(false)),button(self.t("Только текст","Plain text")).on_press(Message::Copy(true))].spacing(6));}
   if let Some(handle)=&self.preview{preview=preview.push(image(handle.clone()).width(Length::Fill).height(192));preview=preview.push(button(self.t("Сохранить PNG","Save PNG")).on_press(Message::Export));}
   if !self.notice.is_empty(){preview=preview.push(text(&self.notice).size(12));}
   if let Some(d)=&self.detail{preview=preview.push(scrollable(text(&d.body).size(15)));}else{preview=preview.push(text(self.t("Нет записей","No entries")));}
   if !self.error.is_empty(){preview=preview.push(text(&self.error));}
-  let details=container(preview).padding(16).width(Length::Fill).height(Length::Fill).style(container::rounded_box);
+  let details=container(preview).padding(16).width(Length::Fill).height(Length::Fill).style(panel_style);
   let footer=row![text(format!("{}: {} | {}: {}/{}",self.t("Записей","Entries"),self.rows.len(),self.t("Страница","Page"),self.page+1,self.pages())).size(13).width(Length::Fill),button(self.t("Назад","Previous")).on_press(Message::Page(-1)),button(self.t("Далее","Next")).on_press(Message::Page(1))].spacing(8);
   let main:Element<'_,Message>=if self.show_preview{row![list,details].spacing(12).height(Length::Fill).into()}else{list.into()};
-  container(column![header,row![text_input(self.t("Поиск","Search history"),&self.query).id(search_id()).on_input(Message::Query),filters].spacing(8),main,footer,text(self.t("Ctrl+F — поиск · Ctrl+P — закрепить · Ctrl+D — избранное · Ctrl+Del — удалить незакреплённые","Ctrl+F — search · Ctrl+P — pin · Ctrl+D — favorite · Ctrl+Del — clear unpinned")).size(11)].spacing(10)).padding(20).width(Length::Fill).height(Length::Fill).into()
+  container(column![header,row![text_input(self.t("Поиск","Search history"),&self.query).id(search_id()).on_input(Message::Query).style(input_style),filters].spacing(8),main,footer,text(self.t("Ctrl+F — поиск · Ctrl+P — закрепить · Ctrl+D — избранное · Ctrl+Del — удалить незакреплённые","Ctrl+F — search · Ctrl+P — pin · Ctrl+D — favorite · Ctrl+Del — clear unpinned")).size(11)].spacing(10)).padding(20).width(Length::Fill).height(Length::Fill).into()
  }
 }
 fn main()->iced::Result{
@@ -354,9 +387,9 @@ fn main()->iced::Result{
   assert_eq!(a.rows.len(),5);assert_eq!(a.selected_key(),Some(key));
   send(&mut a,Message::AskDelete);send(&mut a,Message::Escape);assert_eq!(db.count().unwrap(),5);
   send(&mut a,Message::AskClear(false));send(&mut a,Message::ConfirmEnter);assert_eq!(db.count().unwrap(),1);assert_eq!(a.selected_key(),Some(key));
-  send(&mut a,Message::Theme);send(&mut a,Message::TogglePreview);send(&mut a,Message::Resized(iced::Size::new(1000.0,700.0)));send(&mut a,Message::Tick);
+  a.prefs.dark=false;send(&mut a,Message::TogglePreview);send(&mut a,Message::Resized(iced::Size::new(1000.0,700.0)));send(&mut a,Message::Tick);
   drop(a);let mut reopened=App::with_path(path.clone(),false,false,false);
-  assert!(!reopened.dark&&!reopened.show_preview);assert_eq!(reopened.prefs.width,1000.0);assert_eq!(reopened.prefs.height,700.0);
+  assert!(reopened.dark&&!reopened.show_preview&&reopened.prefs.dark);assert_eq!(reopened.prefs.width,1000.0);assert_eq!(reopened.prefs.height,700.0);
   send(&mut reopened,Message::AskClear(true));send(&mut reopened,Message::ConfirmEnter);assert_eq!(db.count().unwrap(),0);
   drop(reopened);drop(db);std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
  }
