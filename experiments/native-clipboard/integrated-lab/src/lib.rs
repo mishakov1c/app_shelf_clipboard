@@ -15,7 +15,7 @@ type Hwnd=*mut c_void;
  fn GlobalLock(h:Hwnd)->*const u16; fn GlobalUnlock(h:Hwnd)->i32; fn GlobalSize(h:Hwnd)->usize;
 }
 const FORMAT_BUDGET:usize=storage::MAX_ITEM-1024;
-const WIDTH:usize=320; const HEIGHT:usize=240; const TW:usize=128; const TH:usize=96;
+const WIDTH:usize=320; const HEIGHT:usize=240;
 fn image(seed:u8)->Vec<u8>{
  let mut v=vec![0u8;40+WIDTH*HEIGHT*3];v[0..4].copy_from_slice(&40u32.to_le_bytes());v[4..8].copy_from_slice(&(WIDTH as i32).to_le_bytes());v[8..12].copy_from_slice(&(HEIGHT as i32).to_le_bytes());v[12..14].copy_from_slice(&1u16.to_le_bytes());v[14..16].copy_from_slice(&24u16.to_le_bytes());v[20..24].copy_from_slice(&((WIDTH*HEIGHT*3) as u32).to_le_bytes());
  for y in 0..HEIGHT{for x in 0..WIDTH{let p=40+(y*WIDTH+x)*3;v[p]=(x%256) as u8;v[p+1]=(y%256) as u8;v[p+2]=seed;}}
@@ -176,22 +176,30 @@ pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool)->Result<
  Ok(false)
 }
 
-pub struct Row{pub id:i64,pub key:[u8;32],pub kind:String,pub title:String,pub pinned:bool,pub favorite:bool}
+pub struct Row{pub id:i64,pub key:[u8;32],pub kind:String,pub title:String,pub pinned:bool,pub favorite:bool,pub source:String,pub captured:i64,pub bytes:i64,pub formats:i64}
 pub struct Detail{pub body:String,pub rgba:Option<Vec<u8>>}
 pub const THUMB_WIDTH:u32=128;pub const THUMB_HEIGHT:u32=96;
 impl Store{
  pub fn readonly(path:&Path)->Result<Option<Self>,String>{storage::Store::readonly(path).map(|s|s.map(Self)).map_err(|e|e.to_string())}
  pub fn rows(&self,query:&str,filter:usize)->Result<Vec<Row>,String>{
-  let mask=match filter{0|4|5=>0,1=>1|2|4,2=>8,3=>16,6=>32,_=>return Err("filter".into())};
+  let mask=match filter{0|4|5=>0,1=>1,2=>8,3=>16,6=>32,7=>2,8=>4,_=>return Err("filter".into())};
   let rows=self.0.list(query,mask,filter==4,filter==5).map_err(|e|e.to_string())?;
   Ok(rows.into_iter().map(|r|{
    let kind=if r.formats&8!=0{"image"}else if r.formats&16!=0{"files"}else{"text"};
    let title=if r.summary.is_empty(){"Image".into()}else{r.summary.chars().take(90).collect()};
-   Row{id:r.id,key:r.key,kind:kind.into(),title,pinned:r.pinned,favorite:r.favorite}
+   Row{id:r.id,key:r.key,kind:kind.into(),title,pinned:r.pinned,favorite:r.favorite,source:r.source,captured:r.captured,bytes:r.bytes,formats:r.formats}
   }).collect())
  }
  pub fn detail(&self,id:i64)->Result<Detail,String>{
   let parts=self.0.read_id(id).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;Self::describe_parts(parts)
+ }
+ pub fn part_names(&self,key:&[u8;32])->Result<Vec<String>,String>{
+  let p=self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;
+  Ok(p.into_iter().map(|p|p.format).collect())
+ }
+ pub fn detail_part(&self,key:&[u8;32],format:&str)->Result<Detail,String>{
+  let p=self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;
+  Self::describe_parts(vec![p.into_iter().find(|p|p.format==format).ok_or("Missing format")?])
  }
  pub fn detail_key(&self,key:&[u8;32])->Result<Detail,String>{
   let parts=self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;Self::describe_parts(parts)
@@ -211,7 +219,7 @@ impl Store{
  pub fn modify(path:&Path,key:&[u8;32],action:u8,value:bool)->Result<(),String>{
   if !allowed()||!lab_data_path(path){return Err("Invalid lab path".into());}
   let mut s=storage::Store::existing_writer(path).map_err(|e|e.to_string())?;
-  match action{0=>s.set_flag(key,true,value),1=>s.set_flag(key,false,value),2=>s.delete(key),3=>s.clear(false),_=>return Err("Invalid operation".into())}.map_err(|e|e.to_string())
+  match action{0=>s.set_flag(key,true,value),1=>s.set_flag(key,false,value),2=>s.delete(key),3=>s.clear(false),4=>s.clear(true),_=>return Err("Invalid operation".into())}.map_err(|e|e.to_string())
  }
  pub fn verify_general(&self)->Result<(),String>{
   let clip=snapshot(vec![Part::new("unicode",text_bytes("Строка №42 🦀")),Part::new("html",b"<b>arbitrary test</b>".to_vec()),Part::new("rtf",br"{\rtf1 arbitrary test}".to_vec()),file_part(1)]);

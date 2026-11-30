@@ -156,7 +156,7 @@ public static class ClipboardHostTests
                 Assert(runtime.State(Id).ProcessId > 0, "Background lifecycle did not start");
                 var commands = runtime.GetCommandsAsync(Id, Version).GetAwaiter().GetResult();
                 pid = runtime.State(Id).ProcessId;
-                Assert(pid > 0 && commands.Length == 1 && commands[0].Id == "open" &&
+                Assert(pid > 0 && commands.Length == 2 && commands[0].Id == "open" && commands[1].Id == "quick" &&
                     commands[0].Label == (en ? "Clipboard history" : "История буфера"), "Host handshake/locale");
                 string history = en ? "AppShelf — Clipboard (0)" : "AppShelf — Буфер обмена (0)";
                 string settings = en ? "ClipboardPlugin — Settings" : "ClipboardPlugin — Настройки";
@@ -166,6 +166,15 @@ public static class ClipboardHostTests
                 var s = Ready(pid, settings);
                 Assert(Window(pid, history) == h, "History disappeared opening settings");
                 Assert(Children(pid).Length == 2, "Expected exactly two UI child processes");
+                string quick = en ? "Clipboard — Quick access" : "Буфер обмена — Быстрый доступ";
+                runtime.InvokeAsync(Id, Version, "quick").GetAwaiter().GetResult();
+                var q = Ready(pid, quick);
+                Assert(Children(pid).Length == 3, "Expected quick window child");
+                runtime.InvokeAsync(Id, Version, "quick").GetAwaiter().GetResult();
+                Assert(Window(pid, quick) == q, "Quick window duplicated");
+                Assert(PostMessage(q, 0x10, IntPtr.Zero, IntPtr.Zero), "Quick close post failed");
+                Wait(delegate { return Children(pid).Length == 2 && Window(pid, quick) == IntPtr.Zero; }, "Quick child did not exit");
+                Console.WriteLine("PASS " + locale + ": quick command, reuse, close");
                 ShowWindow(h, 6);
                 Wait(delegate { return IsIconic(h); }, "History window did not minimize");
                 Console.WriteLine("PASS " + locale + ": actual history minimized");

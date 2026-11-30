@@ -48,7 +48,7 @@ foreach ($locale in @('ru-RU','en-US')) {
         $stderr = $p.StandardError.ReadToEndAsync()
         $data = Join-Path ([IO.Path]::GetTempPath()) ('ClipboardPlugin-test-' + [Guid]::NewGuid().ToString('N'))
         $hello = Request $p @{apiVersion=1;id=1;method='hello';pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale=$locale;dataDirectory=$data}
-        if (-not $hello.ok -or $hello.pluginId -ne 'mishakov1c.clipboard.icedlab' -or $hello.pluginVersion -ne '0.0.1' -or $hello.commands[0].id -ne 'open') { throw 'Hello failed' }
+        if (-not $hello.ok -or $hello.pluginId -ne 'mishakov1c.clipboard.icedlab' -or $hello.pluginVersion -ne '0.0.1' -or $hello.commands[0].id -ne 'open' -or $hello.commands.Count -ne 2 -or $hello.commands[1].id -ne 'quick') { throw 'Hello failed' }
         if ($locale -eq 'en-US' -and $hello.commands[0].label -ne 'Clipboard history') { throw 'English locale missing' }
         $russianLabel = -join ([char[]]@(0x418,0x441,0x442,0x43e,0x440,0x438,0x44f,0x20,0x431,0x443,0x444,0x435,0x440,0x430))
         if ($locale -eq 'ru-RU' -and $hello.commands[0].label -ne $russianLabel) { throw 'Russian locale missing' }

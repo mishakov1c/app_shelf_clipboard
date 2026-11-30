@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly)
+param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly,[switch]$QuickOnly)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Hosted Windows pwsh STA only'}
 Add-Type -AssemblyName System.Windows.Forms
@@ -109,6 +109,8 @@ public static class IntegratedWindow{
  [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h,int id,uint modifiers,uint key);
+ [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h,int id);
  [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out UIntPtr result);
  [DllImport("kernel32.dll", SetLastError=true)] public static extern uint WaitForSingleObject(IntPtr h,uint timeout);
  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetExitCodeProcess(IntPtr h,out uint code);
@@ -212,6 +214,28 @@ try{
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
  [void](Request 'startBackground');WaitCount 0
  if(Test-Path $root){throw 'Data created before opt-in'}
+ if($QuickOnly){
+  $id=0x5511;$reserved=[IntegratedWindow]::RegisterHotKey($hwnd,$id,0x4006,0x4A)
+  if(-not $reserved){throw 'Cannot reserve isolated test hotkey'}
+  try{
+   $conflict=Request 'labHotkey' @{key=0x4A};if($conflict.accepted -or $conflict.key -ne 0){throw 'Hotkey conflict was not rejected'}
+  }finally{[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id)}
+  $hot=Request 'labHotkey' @{key=0x4A};if(-not $hot.accepted -or $hot.key -ne 0x4A){throw 'Hotkey registration failed'}
+  $id2=0x5512;if([IntegratedWindow]::RegisterHotKey($hwnd,$id2,0x4006,0x4A)){[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id2);throw 'Host did not own the hotkey'}
+  $off=Request 'labHotkey' @{key=0};if(-not $off.accepted -or $off.key -ne 0){throw 'Hotkey disable failed'}
+  if(-not [IntegratedWindow]::RegisterHotKey($hwnd,$id2,0x4006,0x4A)){throw 'Hotkey was not released'};[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id2)
+  [void](Request 'labRecord');Start-Sleep -Milliseconds 350
+  for($i=1;$i -le 3;$i++){$last=[SyntheticClipboard]::Write($hwnd,"APPSHELF-LAB-QUICK-$i");WaitCount $i}
+  $q=Request 'invoke' @{commandId='quick'};$children.Add([int]$q.uiPid);$u=WaitWindow $q.uiPid 'Clipboard — Quick access'
+  $again=Request 'invoke' @{commandId='quick'};if($again.uiPid -ne $u.Id){throw 'Quick duplicate'}
+  Screenshot $u 'quick-window'
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-QUICK-4');WaitCount 4
+  [void](Request 'shutdown')
+  if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Quick host shutdown failed'}
+  if([IntegratedWindow]::WaitForSingleObject($u.Handle,5000) -ne 0){throw 'Quick orphan'};$u.Dispose()
+  Record 'quick command, hotkey conflict/release, recording and shutdown' 1 'pass'
+  return
+ }
  if($GeneralOnly){
   [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 0
   $last=[SyntheticClipboard]::WriteFormat($hwnd,'general');WaitCount 1;[void](Request 'labVerifyGeneral')
