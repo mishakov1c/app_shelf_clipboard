@@ -61,6 +61,9 @@ public static class IntegratedWindow{
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int mode);
  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+ [DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 }
 '@
 [void][IntegratedWindow]::SetProcessDPIAware()
@@ -88,7 +91,18 @@ function Request([string]$method,$extra=@{}){
 function WaitCount([int]$expected){$s=[Diagnostics.Stopwatch]::StartNew();do{if((Request 'labCount').count -eq $expected){return};Start-Sleep -Milliseconds 50}while($s.ElapsedMilliseconds -lt 8000);throw "Expected $expected captures"}
 function WaitWindow([int]$child,[string]$title){
  $s=[Diagnostics.Stopwatch]::StartNew();$u=[Diagnostics.Process]::GetProcessById($child)
- do{$u.Refresh();if($u.HasExited){throw "UI exited $($u.ExitCode)"};if($u.MainWindowHandle -ne 0 -and $u.MainWindowTitle -eq $title){return $u};Start-Sleep -Milliseconds 25}while($s.ElapsedMilliseconds -lt 15000)
+ # Keep a process handle open across exit, including for a process launched by the host.
+ [void]$u.Handle
+ do{
+  $u.Refresh();if($u.HasExited){throw "UI exited during startup: $($u.ExitCode)"}
+  if($u.MainWindowHandle -ne 0 -and $u.MainWindowTitle -eq $title -and [IntegratedWindow]::IsWindowVisible($u.MainWindowHandle)){
+   if(-not $u.WaitForInputIdle(5000)){throw 'UI message loop did not become idle'}
+   Start-Sleep -Milliseconds 500
+   $u.Refresh();if($u.HasExited){throw "UI exited during initialization: $($u.ExitCode)"}
+   if($u.MainWindowHandle -ne 0 -and $u.MainWindowTitle -eq $title){Write-Host "UI ready: PID $child, HWND $($u.MainWindowHandle)";return $u}
+  }
+  Start-Sleep -Milliseconds 25
+ }while($s.ElapsedMilliseconds -lt 15000)
  $u.Dispose();throw "UI window not ready: $title"
 }
 function OpenHistory([int]$n){
@@ -96,8 +110,16 @@ function OpenHistory([int]$n){
  return (WaitWindow $r.uiPid "AppShelf — Clipboard ($n)")
 }
 function CloseUI($u){
- if(-not $u.CloseMainWindow()){throw 'UI close failed'}
- if(-not $u.WaitForExit(5000) -or $u.ExitCode -ne 0){throw 'UI did not exit cleanly'}
+ $u.Refresh();$h=$u.MainWindowHandle;$childId=$u.Id;[uint32]$ownerId=0
+ if($h -eq [IntPtr]::Zero -or [IntegratedWindow]::GetWindowThreadProcessId($h,[ref]$ownerId) -eq 0 -or $ownerId -ne $childId){throw "UI HWND ownership mismatch for PID $childId"}
+ $sw=[Diagnostics.Stopwatch]::StartNew()
+ if(-not [IntegratedWindow]::PostMessage($h,0x10,[IntPtr]::Zero,[IntPtr]::Zero)){throw "WM_CLOSE failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"}
+ if(-not $u.WaitForExit(5000)){
+  $u.Refresh();throw "UI close timeout: PID $childId, HWND $h, current HWND $($u.MainWindowHandle), elapsed $($sw.ElapsedMilliseconds) ms"
+ }
+ $code=$u.ExitCode
+ Write-Host "UI closed: PID $childId, exit $code, elapsed $($sw.ElapsedMilliseconds) ms"
+ if($code -ne 0){throw "UI nonzero exit: $code"}
  $u.Dispose()
  if((Request 'labStatus').historyPid -ne 0){throw 'Closed UI still registered'}
 }
@@ -129,6 +151,7 @@ try{
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
  [void](Request 'startBackground');WaitCount 0
  if(Test-Path $root){throw 'Data created before opt-in'}
+ Write-Host 'CASE recording off, initial history open/close'
  $u=OpenHistory 0;CloseUI $u
  if(Test-Path $root){throw 'UI created data before opt-in'}
  Sample 'off closed'
@@ -160,7 +183,7 @@ try{
  $u.Dispose();Record 'shutdown with UI open' 1 'pass'
  Record 'acceptance' 1 'pass'
 }finally{
- if($p){if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};if($err){$err.GetAwaiter().GetResult()|Set-Content -Encoding utf8 (Join-Path $reportPath 'stderr.txt')};$p.Dispose()}
+ if($p){if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};if($err){$diagnostics=$err.GetAwaiter().GetResult();$diagnostics|Set-Content -Encoding utf8 (Join-Path $reportPath 'stderr.txt');if($diagnostics){Write-Host "Synthetic lab stderr: $diagnostics"}};$p.Dispose()}
  foreach($child in $children){$orphan=Get-Process -Id $child -ErrorAction SilentlyContinue;if($orphan -and $orphan.ProcessName -eq 'clipboard_integrated_ui'){Stop-Process -Id $child -Force -ErrorAction SilentlyContinue}}
  [SyntheticClipboard]::Clean($hwnd,$last);$writer.Dispose()
  Remove-Item Env:APPSHELF_LAB_OWNER -ErrorAction SilentlyContinue
