@@ -1,0 +1,57 @@
+name: Experimental Rust UI comparison
+on:
+  push:
+    branches: ['experiment/native-clipboard-benchmark']
+    paths:
+      - 'experiments/native-clipboard/ui-lab/**'
+      - '.github/workflows/native-clipboard-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ui:
+    if: github.ref == 'refs/heads/experiment/native-clipboard-benchmark'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        ui: [slint, iced, egui]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build UI and shared fixture tests
+        shell: pwsh
+        working-directory: experiments/native-clipboard/ui-lab
+        env:
+          SLINT_STYLE: fluent
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed' }
+          rustc +stable --version
+          cargo +stable test --lib
+          if ($LASTEXITCODE -ne 0) { throw 'Shared fixture tests failed' }
+          cargo +stable build --release --locked --features "${{ matrix.ui }}-ui" --bin "${{ matrix.ui }}_lab"
+          if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
+      - name: Record dependencies and licenses
+        shell: pwsh
+        working-directory: experiments/native-clipboard/ui-lab
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'ui-report'
+          New-Item -ItemType Directory -Force $report | Out-Null
+          Copy-Item Cargo.lock "$report/Cargo.lock"
+          cargo +stable metadata --locked --format-version 1 --features "${{ matrix.ui }}-ui" | Set-Content -Encoding utf8 "$report/metadata.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency metadata failed' }
+      - name: Real window resource measurements and screenshots
+        shell: pwsh
+        working-directory: experiments/native-clipboard/ui-lab
+        run: |
+          pwsh -NoProfile -STA -File MeasureUi.ps1 -Exe "target/release/${{ matrix.ui }}_lab.exe" -Report "$env:RUNNER_TEMP/ui-report"
+          if ($LASTEXITCODE -ne 0) { throw 'UI measurement failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.ui }}-report
+          path: ${{ runner.temp }}/ui-report/
+          if-no-files-found: warn
