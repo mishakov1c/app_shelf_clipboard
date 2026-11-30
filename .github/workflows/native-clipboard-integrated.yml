@@ -104,6 +104,14 @@ jobs:
         run: |
           pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report"
           if($LASTEXITCODE -ne 0){throw 'Integrated capture failed'}
+      - name: Build separate release candidate
+        if: success()
+        shell: pwsh
+        run: |
+          cargo +stable build --release --locked --features candidate,ui --bins --target-dir target/candidate
+          if($LASTEXITCODE -ne 0){throw 'Candidate build failed'}
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/candidate/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/candidate" -CandidateOnly
+          if($LASTEXITCODE -ne 0){throw 'Candidate acceptance failed'}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

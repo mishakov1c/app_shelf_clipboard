@@ -41,11 +41,11 @@ fn formats(parts:&[Part],plain:bool)->Option<Vec<(u32,Vec<u8>)>>{
  out.insert(2,(registered("CanUploadToCloudClipboard")?,vec![0;4]));
  Some(out)
 }
-fn test_owner()->Option<u32>{if !super::allowed(){return None;}std::env::var("APPSHELF_LAB_OWNER").ok()?.parse::<u32>().ok().filter(|p|*p!=0)}
+fn test_owner()->Option<u32>{super::test_owner()}
 fn pid(h:Hwnd)->u32{unsafe{let mut p=0;GetWindowThreadProcessId(h,&mut p);p}}
-fn eligible_owner(writer:u32)->bool{let p=owner_pid();p==writer||p==std::process::id()}
+fn eligible_owner(writer:u32)->bool{let p=owner_pid();if super::CANDIDATE&&!super::lab_allowed(){true}else{p==writer||p==std::process::id()}}
 pub fn restore(parts:&[Part],plain:bool,window:usize)->Result<u32,String>{
- let writer=test_owner().ok_or("Test clipboard unavailable")?;let h=window as Hwnd;
+ let writer=if super::CANDIDATE&&!super::lab_allowed(){0}else{test_owner().ok_or("Test clipboard unavailable")?};let h=window as Hwnd;
  if h.is_null()||pid(h)!=std::process::id()||!eligible_owner(writer){return Err("Clipboard owner changed".into());}
  let baseline=sequence();
  let values=formats(parts,plain).ok_or("Unsupported restore format")?;
@@ -94,7 +94,7 @@ fn validate_target(target:usize,writer:u32)->Result<(),String>{unsafe{
 #[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 pub struct PasteTarget{root:usize,field:usize,thread:u32,writer:u32,seq:u32,at:i64}
 pub fn snapshot_target()->Option<PasteTarget>{unsafe{
- let writer=test_owner()?;let root=GetForegroundWindow();let mut owner=0;let tid=GetWindowThreadProcessId(root,&mut owner);
+ if super::CANDIDATE{return None;}let writer=test_owner()?;let root=GetForegroundWindow();let mut owner=0;let tid=GetWindowThreadProcessId(root,&mut owner);
  if root.is_null()||owner!=writer||tid==0{return None;}
  let mut info:GuiInfo=std::mem::zeroed();info.size=std::mem::size_of::<GuiInfo>() as u32;
  if GetGUIThreadInfo(tid,&mut info)==0{return None;}

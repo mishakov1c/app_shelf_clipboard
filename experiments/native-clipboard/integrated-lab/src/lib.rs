@@ -5,6 +5,9 @@ pub mod preview;
 pub mod preferences;
 pub mod restore;
 pub mod privacy;
+pub const CANDIDATE:bool=cfg!(feature="candidate");
+pub const CANDIDATE_ID:&str="mishakov1c.clipboard.rustpreview";
+pub const CANDIDATE_VERSION:&str="0.1.0";
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
 #[link(name="user32")] extern "system" {
@@ -67,7 +70,7 @@ fn registered(name:&str)->Option<u32>{
 fn available(id:u32)->bool{unsafe{IsClipboardFormatAvailable(id)!=0}}
 fn sequence()->u32{unsafe{GetClipboardSequenceNumber()}}
 pub fn clipboard_sequence()->u32{sequence()}
-fn owner_pid()->u32{unsafe{let mut pid=0;GetWindowThreadProcessId(GetClipboardOwner(),&mut pid);pid}}
+pub fn owner_pid()->u32{unsafe{let mut pid=0;GetWindowThreadProcessId(GetClipboardOwner(),&mut pid);pid}}
 fn read_raw(id:u32,remaining:usize)->Option<Vec<u8>>{unsafe{
  let h=GetClipboardData(id);if h.is_null(){return None;}
  let n=GlobalSize(h);if n==0||n>remaining{return None;}
@@ -148,7 +151,7 @@ fn fixture_media(kind:&str,seed:u8)->Snapshot{
  Snapshot{source:"synthetic.exe".into(),parts:vec![part]}
 }
 impl Store{
- pub fn open(path:&str)->Result<Self,String>{storage::Store::open(Path::new(path),Limits::default()).map(Self).map_err(|e|e.to_string())}
+ pub fn open(path:&str)->Result<Self,String>{if !data_path(Path::new(path)){return Err("Invalid history path".into());}storage::Store::open(Path::new(path),Limits::default()).map(Self).map_err(|e|e.to_string())}
  pub fn maintain(&mut self)->Result<(),String>{self.0.maintain(storage::now_ms()).map_err(|e|e.to_string())}
  pub fn revision(&self)->Result<i64,String>{self.0.revision().map_err(|e|e.to_string())}
  pub fn count(&self)->Result<i64,String>{self.0.count().map_err(|e|e.to_string())}
@@ -174,10 +177,10 @@ impl Store{
 // Return true only if the clipboard was temporarily busy. Policy and format
 // rejections are terminal. The caller retains a sequence baseline across opt-in.
 pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool,policy:&privacy::Policy)->Result<bool,String>{
- if !allowed()||owner_pid()!=owner||sequence()!=expected||!privacy::permits(policy,owner){return Ok(false);}
+ if !allowed()||owner_pid()!=owner||sequence()!=expected||!privacy::permits(policy,owner)||!capture_owner_allowed(owner){return Ok(false);}
  if unsafe{OpenClipboard(h)}==0{return Ok(true);}
  let clip={let _guard=ClipboardGuard;if privacy::permits(policy,owner){read_snapshot(owner,expected,general)}else{None}};
- if let Some(clip)=clip{if owner_pid()==owner&&sequence()==expected&&privacy::permits(policy,owner){s.save(&clip)?;}}
+ if let Some(mut clip)=clip{if owner_pid()==owner&&sequence()==expected&&privacy::permits(policy,owner){if CANDIDATE{let Some(name)=privacy::executable(owner)else{return Ok(false);};clip.source=name;}s.save(&clip)?;}}
  Ok(false)
 }
 
@@ -185,7 +188,7 @@ pub struct Row{pub id:i64,pub key:[u8;32],pub kind:String,pub title:String,pub p
 pub struct Detail{pub body:String,pub rgba:Option<Vec<u8>>}
 pub const THUMB_WIDTH:u32=128;pub const THUMB_HEIGHT:u32=96;
 impl Store{
- pub fn readonly(path:&Path)->Result<Option<Self>,String>{storage::Store::readonly(path).map(|s|s.map(Self)).map_err(|e|e.to_string())}
+ pub fn readonly(path:&Path)->Result<Option<Self>,String>{if !data_path(path){return Err("Invalid history path".into());}storage::Store::readonly(path).map(|s|s.map(Self)).map_err(|e|e.to_string())}
  pub fn rows(&self,query:&str,filter:usize)->Result<Vec<Row>,String>{
   let mask=match filter{0|4|5=>0,1=>1,2=>8,3=>16,6=>32,7=>2,8=>4,_=>return Err("filter".into())};
   let rows=self.0.list(query,mask,filter==4,filter==5).map_err(|e|e.to_string())?;
@@ -202,12 +205,12 @@ impl Store{
   self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry".into())
  }
  pub fn restore_fixture(&self,kind:&str)->Result<Vec<Part>,String>{
-  if !allowed(){return Err("Test fixture unavailable".into());}
+  if CANDIDATE||!lab_allowed(){return Err("Test fixture unavailable".into());}
   let clip=match kind{"mixed"=>format_fixtures().pop().ok_or("Missing fixture")?,"unicode"=>fixture_text(UNICODE_FIXTURE),_=>return Err("Unknown fixture".into())};
   let key=storage::digest(&storage::encode(&clip).map_err(|e|e.to_string())?);self.parts(&key)
  }
  pub fn export_png(&self,path:&Path,key:&[u8;32],format:&str)->Result<String,String>{
-  if !allowed()||!lab_data_path(path){return Err("Invalid export path".into());}
+  if !allowed()||!data_path(path){return Err("Invalid export path".into());}
   let part=self.parts(key)?.into_iter().find(|p|p.format==format).ok_or("Missing image")?;
   let data=match format{"png"=>{preview::png_thumb(&part.data).ok_or("Invalid PNG")?;part.data},"dib"|"dibv5"=>preview::dib_png(&part.data).ok_or("Unsupported image")?,_=>return Err("Not an image".into())};
   let parent=path.parent().ok_or("Missing directory")?;
@@ -242,7 +245,7 @@ impl Store{
   Ok(Detail{body,rgba})
  }
  pub fn modify(path:&Path,key:&[u8;32],action:u8,value:bool)->Result<(),String>{
-  if !allowed()||!lab_data_path(path){return Err("Invalid lab path".into());}
+  if !allowed()||!data_path(path){return Err("Invalid lab path".into());}
   let mut s=storage::Store::existing_writer(path).map_err(|e|e.to_string())?;
   match action{0=>s.set_flag(key,true,value),1=>s.set_flag(key,false,value),2=>s.delete(key),3=>s.clear(false),4=>s.clear(true),_=>return Err("Invalid operation".into())}.map_err(|e|e.to_string())
  }
@@ -265,7 +268,30 @@ pub fn lab_data_path(path:&Path)->bool{
  roots.into_iter().flatten().any(|r|path.starts_with(&r)&&r.canonicalize().is_ok_and(|r|canonical.starts_with(&r)))
 }
 
-pub fn allowed()->bool{
+pub fn candidate_path(path:&Path)->bool{
+ use std::{path::Component,os::windows::fs::MetadataExt};
+ if !path.is_absolute()||path.file_name().and_then(|p|p.to_str())!=Some("history.sqlite")||path.components().any(|p|matches!(p,Component::ParentDir|Component::CurDir)){return false;}
+ let Some(dir)=path.parent()else{return false;};
+ if dir.file_name().and_then(|p|p.to_str())!=Some(CANDIDATE_ID)||dir.parent().and_then(Path::file_name).and_then(|p|p.to_str())!=Some("Data")||dir.parent().and_then(Path::parent).and_then(Path::file_name).and_then(|p|p.to_str())!=Some("Plugins"){return false;}
+ // The AppShelf package store creates this directory before hello. Never
+ // create arbitrary profile roots or traverse junctions/symlinks.
+ for ancestor in dir.ancestors(){
+  let Ok(m)=std::fs::symlink_metadata(ancestor)else{return false;};
+  if !m.is_dir()||m.file_attributes()&0x400!=0{return false;}
+ }
+ for file in ["history.sqlite","history.sqlite-journal","history.sqlite-wal","history.sqlite-shm"]{
+  match std::fs::symlink_metadata(dir.join(file)){
+   Ok(m) if !m.is_file()||m.file_attributes()&0x400!=0=>return false,
+   Err(e) if e.kind()!=std::io::ErrorKind::NotFound=>return false,_=>{}
+  }
+ }
+ true
+}
+pub fn data_path(path:&Path)->bool{if CANDIDATE{candidate_path(path)}else{lab_data_path(path)}}
+pub fn test_owner()->Option<u32>{if !lab_allowed(){return None;}std::env::var("APPSHELF_LAB_OWNER").ok()?.parse::<u32>().ok().filter(|p|*p!=0)}
+pub fn capture_owner_allowed(owner:u32)->bool{owner!=0&&if CANDIDATE&&!lab_allowed(){true}else{test_owner()==Some(owner)}}
+pub fn allowed()->bool{CANDIDATE||lab_allowed()}
+pub fn lab_allowed()->bool{
  std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&std::env::var("RUNNER_OS").as_deref()==Ok("Windows")
 }
 

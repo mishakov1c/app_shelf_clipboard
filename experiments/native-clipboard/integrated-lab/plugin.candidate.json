@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "mishakov1c.clipboard.rustpreview",
+  "name": "Clipboard Rust Preview",
+  "version": "0.1.0",
+  "entryPoint": "bin/clipboard_integrated_host.exe",
+  "description": "Experimental local clipboard history. Explicit recording consent per session; history is not encrypted.",
+  "publisher": "mishakov1c",
+  "capabilities": [
+    "command",
+    "window",
+    "settings",
+    "background"
+  ]
+}

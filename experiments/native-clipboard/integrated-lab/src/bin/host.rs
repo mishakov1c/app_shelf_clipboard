@@ -33,8 +33,8 @@ type Hwnd = *mut c_void;
  fn PostMessageW(h:Hwnd,m:u32,w:usize,l:isize)->i32;
 }
 #[link(name="kernel32")] extern "system" { fn GetModuleHandleW(s:*const u16)->Hwnd; }
-const ID:&str="mishakov1c.clipboard.icedlab";
-const VERSION:&str="0.0.1";
+const ID:&str=if storage::CANDIDATE{storage::CANDIDATE_ID}else{"mishakov1c.clipboard.icedlab"};
+const VERSION:&str=if storage::CANDIDATE{storage::CANDIDATE_VERSION}else{"0.0.1"};
 const REQUEST:u32=0x8001;
 const UI_HOTKEY:u32=0x8002;
 const MAX_FRAME:usize=65536;
@@ -92,10 +92,12 @@ impl Session {
   if !self.greeted {
    if method!="hello"||field(m,"pluginId")?!=ID||field(m,"pluginVersion")?!=VERSION||!Path::new(field(m,"dataDirectory")?).is_absolute(){return None;}
    self.en=field(m,"locale")?.to_ascii_lowercase().starts_with("en");
-   self.path=Some(PathBuf::from(field(m,"dataDirectory")?).join("lab-history.sqlite"));
+   let path=PathBuf::from(field(m,"dataDirectory")?).join(if storage::CANDIDATE{"history.sqlite"}else{"lab-history.sqlite"});
+   if !storage::data_path(&path){return None;}self.path=Some(path);
    self.greeted=true;
    return Some((json!({"apiVersion":1,"id":id,"ok":true,"pluginId":ID,"pluginVersion":VERSION,"commands":[{"id":"open","label":localized(self.en,"История буфера","Clipboard history")},{"id":"quick","label":localized(self.en,"Быстрый доступ","Quick access")}]}),Action::None));
   }
+  if storage::CANDIDATE&&method.starts_with("lab"){return Some((json!({"apiVersion":1,"id":id,"ok":false,"error":"Unsupported command"}),Action::None));}
   let action=match method {
    "ping"=>Action::None,
    "shutdown"=>Action::Shutdown,
@@ -197,7 +199,7 @@ impl Drop for UiChild{fn drop(&mut self){
   let _=c.kill();let _=c.wait();
  }
 }}
-fn lab_path(path:&Path)->bool{storage::lab_data_path(path)}
+fn lab_path(path:&Path)->bool{storage::data_path(path)}
 fn stop_recording(dispatcher:Hwnd,recording:&mut bool){unsafe{
  if *recording{RemoveClipboardFormatListener(dispatcher);*recording=false;}
 }}
@@ -206,7 +208,7 @@ fn start_recording(dispatcher:Hwnd,path:&Path,store:&mut Option<Store>,policy:&m
  *policy=storage::privacy::Policy::load(path)?;
  if store.is_none(){
   std::fs::create_dir_all(path.parent().ok_or("path")?).map_err(|_|"directory")?;
-  if path.exists(){return Err("existing lab database rejected".into());}
+  if !storage::CANDIDATE&&path.exists(){return Err("existing lab database rejected".into());}
   *store=Some(Store::open(path.to_str().ok_or("path")?)?);
  }
  store.as_mut().ok_or("No database")?.maintain()?;
@@ -216,7 +218,7 @@ fn start_recording(dispatcher:Hwnd,path:&Path,store:&mut Option<Store>,policy:&m
  *recording=true;*capture_error=false;Ok(())
 }}
 fn main(){
- if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||std::env::var("RUNNER_OS").as_deref()!=Ok("Windows"){std::process::exit(2);}
+ if !storage::allowed(){std::process::exit(2);}
  unsafe{
   let instance=GetModuleHandleW(null());let class=wide("AppShelfRustHostLab");
   let wc=WndClass{style:0,proc:wndproc,cls:0,wnd:0,instance,icon:null_mut(),cursor:null_mut(),background:6usize as Hwnd,menu:null(),name:class.as_ptr()};
@@ -234,8 +236,9 @@ fn main(){
   let (ui_tx,ui_rx)=mpsc::channel::<UiRequest>();
   let mut session=Session{last_id:0,greeted:false,started:false,en:false,path:None};
   let mut history=UiChild::default();let mut settings=UiChild::default();let mut quick=UiChild::default();let mut output=io::stdout().lock();
-  let owner=std::env::var("APPSHELF_LAB_OWNER").ok().and_then(|s|s.parse::<u32>().ok()).filter(|p|*p>0);
-  let general=std::env::var("APPSHELF_LAB_GENERAL").as_deref()==Ok("1");
+  let owner=storage::test_owner();
+  let controls=owner.is_some()||(storage::CANDIDATE&&!storage::lab_allowed());
+  let general=storage::CANDIDATE||std::env::var("APPSHELF_LAB_GENERAL").as_deref()==Ok("1");
   let mut hotkey=0u32;let mut hotkey_id=0x41i32;
   let mut policy=storage::privacy::Policy::default();let mut recording=false;let mut capture_error=false;let mut store:Option<Store>=None;let mut last_sequence=storage::clipboard_sequence();
   let mut msg:Msg=std::mem::zeroed();
@@ -248,7 +251,7 @@ fn main(){
    }
    if msg.message==UI_HOTKEY&&msg.hwnd==dispatcher{
     if let Ok((pid,key,names))=ui_rx.try_recv(){
-     if owner.is_some()&&session.started&&settings.pid().ok()==Some(pid){
+     if controls&&session.started&&settings.pid().ok()==Some(pid){
       if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){
        if key==0x103{
         let ok=names.and_then(|n|storage::privacy::Policy::checked(n).ok()).is_some_and(|next|{
@@ -275,7 +278,8 @@ fn main(){
     let seq=storage::clipboard_sequence();
     if seq!=last_sequence{
      last_sequence=seq;
-     if let (Some(s),Some(pid))=(&mut store,owner){
+     if let Some(s)=&mut store{
+      let pid=if storage::CANDIDATE{storage::owner_pid()}else{owner.unwrap_or(0)};
       // Bounded retry only for a busy clipboard; never process a different sequence.
       for attempt in 0..5{
        match storage::capture(dispatcher,pid,seq,s,general,&policy){
@@ -294,12 +298,15 @@ fn main(){
    let result=(||->Result<(),String>{
     let path=session.path.as_ref().ok_or("no hello")?;
     match action{
-     Action::None if field(&m,"method")==Some("startBackground")&&owner.is_some()&&lab_path(path)=>{
+     Action::None if field(&m,"method")==Some("startBackground")&&controls&&lab_path(path)=>{
+      if storage::CANDIDATE&&path.exists(){
+       match Store::open(path.to_str().ok_or("path")?).and_then(|mut s|{s.maintain()?;Ok(s)}){Ok(s)=>{store=Some(s);let _=SetTimer(dispatcher,0x4141,3_600_000,0);},Err(_)=>capture_error=true}
+      }
       if let Some(key)=storage::preferences::load::<u32>(path,"hotkey.json").filter(|v|matches!(*v,0x56|0x42|0x4a|0x48)){if RegisterHotKey(dispatcher,hotkey_id,0x4006,key)!=0{hotkey=key;}}
      },
      Action::History|Action::Settings|Action::Quick=>{
       if !lab_path(path){return Err("invalid lab path".into());}
-      let ctx=UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:owner.is_some()&&session.started,target:None,recording};
+      let ctx=UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:controls&&session.started,target:None,recording};
       let pid=match action{Action::History=>history.show(path,session.en,0,ctx)?,Action::Settings=>settings.show(path,session.en,1,ctx)?,_=>quick.show(path,session.en,2,ctx)?};
       response["uiPid"]=json!(pid);
      },

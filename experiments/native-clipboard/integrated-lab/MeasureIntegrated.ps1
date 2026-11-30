@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly,[switch]$QuickOnly,[switch]$RestoreOnly,[switch]$ManagerOnly,[switch]$PrivacyOnly)
+param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly,[switch]$QuickOnly,[switch]$RestoreOnly,[switch]$ManagerOnly,[switch]$PrivacyOnly,[switch]$CandidateOnly)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Hosted Windows pwsh STA only'}
 Add-Type -AssemblyName System.Windows.Forms
@@ -146,6 +146,8 @@ public static class IntegratedWindow{
 [void][IntegratedWindow]::SetProcessDPIAware()
 $reportPath=[IO.Path]::GetFullPath($Report);New-Item -ItemType Directory -Force $reportPath|Out-Null
 $root=Join-Path $env:RUNNER_TEMP ('iced-lab-'+[Guid]::NewGuid().ToString('N'))
+$cleanupRoot=$root
+if($CandidateOnly){$root=Join-Path $root 'Plugins/Data/mishakov1c.clipboard.rustpreview';New-Item -ItemType Directory -Force $root|Out-Null}
 $writer=New-Object Windows.Forms.Form;$hwnd=$writer.Handle;$last=[uint32]0
 $env:APPSHELF_LAB_OWNER="$PID";if($GeneralOnly){$env:APPSHELF_LAB_GENERAL="1"}else{Remove-Item Env:APPSHELF_LAB_GENERAL -ErrorAction SilentlyContinue};$results=[Collections.Generic.List[object]]::new();$script:id=0;$p=$null;$children=[Collections.Generic.List[int]]::new()
 function Record($metric,$value,$unit){$results.Add([pscustomobject]@{metric=$metric;value=$value;unit=$unit});Write-Host "$metric | $value $unit"}
@@ -220,7 +222,7 @@ function CloseUI($u){
  Write-Host "UI closed: PID $childId, exit $code, elapsed $($sw.ElapsedMilliseconds) ms"
  if($code -ne 0){throw "UI nonzero exit: $code"}
  $u.Dispose()
- if((Request 'labStatus').historyPid -ne 0){throw 'Closed UI still registered'}
+ if(-not $CandidateOnly -and (Request 'labStatus').historyPid -ne 0){throw 'Closed UI still registered'}
 }
 function Sample($name,$u=$null,[int]$seconds=12){
  Start-Sleep -Seconds 4;$p.Refresh();$c0=$p.TotalProcessorTime.TotalMilliseconds;$c1=0
@@ -247,6 +249,36 @@ try{
  $psi.RedirectStandardInput=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true;$psi.StandardInputEncoding=[Text.UTF8Encoding]::new($false,$true)
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
+ if($CandidateOnly){
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.rustpreview';pluginVersion='0.1.0';locale='en-US';dataDirectory=$root})
+  [void](Request 'startBackground')
+  $db=Join-Path $root 'history.sqlite'
+  if(Test-Path $db){throw 'Candidate created DB without consent'}
+  foreach($method in @('labRecord','labSeed','labStatus','labPrivacy','labPaste','labInspect')){
+   $rejected=$false;try{[void](Request $method)}catch{if($_.Exception.Message -match 'Unsupported command'){$rejected=$true}else{throw}}
+   if(-not $rejected){throw 'Candidate accepted laboratory command'}
+  }
+  $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Settings'
+  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate settings foreground unavailable'}
+  [IntegratedWindow]::Chord(0x52,$false)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  do{if(Test-Path $db){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
+  if(-not(Test-Path $db)){throw 'Candidate consent did not create database'}
+  Start-Sleep -Milliseconds 2200
+  ActivateWriter
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE');Start-Sleep -Milliseconds 600
+  $u=OpenHistory 1;CloseUI $u
+  [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate shutdown failed'}
+  if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
+  $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.rustpreview';pluginVersion='0.1.0';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE-RESTART');Start-Sleep -Milliseconds 600
+  $u=OpenHistory 1;CloseUI $u
+  [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate restart shutdown failed'}
+  Record 'candidate identity, no lab IPC, consent, capture, restart without recording' 1 'pass'
+  return
+ }
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
  [void](Request 'startBackground');WaitCount 0
  if(Test-Path $root){throw 'Data created before opt-in'}
@@ -583,6 +615,6 @@ try{
  [SyntheticClipboard]::Clean($hwnd,$last);$writer.Dispose()
  Remove-Item Env:APPSHELF_LAB_OWNER -ErrorAction SilentlyContinue
  Remove-Item Env:APPSHELF_LAB_GENERAL -ErrorAction SilentlyContinue
- if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
+ if(Test-Path $cleanupRoot){Remove-Item -LiteralPath $cleanupRoot -Recurse -Force}
  $results|ConvertTo-Json -Depth 4|Set-Content -Encoding utf8 (Join-Path $reportPath 'results.json')
 }

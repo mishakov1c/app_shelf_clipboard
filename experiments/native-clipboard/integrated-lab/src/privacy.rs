@@ -41,7 +41,7 @@ impl Policy{
 }
 struct Process(Handle);
 impl Drop for Process{fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
-fn executable(pid:u32)->Option<String>{unsafe{
+pub fn executable(pid:u32)->Option<String>{unsafe{
  if pid==0{return None;}
  let p=Process(OpenProcess(0x1000,0,pid));if p.0.is_null(){std::mem::forget(p);return None;}
  let mut buf=vec![0u16;32768];let mut size=buf.len() as u32;

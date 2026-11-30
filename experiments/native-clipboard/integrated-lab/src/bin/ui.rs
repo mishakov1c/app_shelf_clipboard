@@ -98,7 +98,7 @@ impl App{
   self.notice.clear();
   if let Some(key)=self.selected_key(){
    match Store::readonly(&self.path).and_then(|s|s.ok_or("no database".into())).and_then(|s|s.parts(&key)).and_then(|p|storage::restore::ui_copy(&p,plain)){
-    Ok(())=>self.notice=self.t("Скопировано в тестовый буфер","Copied to test clipboard").into(),Err(e)=>self.error=e
+    Ok(())=>self.notice=if storage::CANDIDATE{self.t("Скопировано в буфер","Copied to clipboard")}else{self.t("Скопировано в тестовый буфер","Copied to test clipboard")}.into(),Err(e)=>self.error=e
    }
   }
  }
@@ -190,7 +190,7 @@ impl App{
   let refresh=button(self.t("Обновить","Refresh")).on_press(Message::Refresh);
   if self.settings{
    let names=[self.t("Отключено","Disabled"),"Ctrl+Shift+V","Ctrl+Shift+B","Ctrl+Shift+J","Ctrl+Shift+H"];
-   let mut body=column![row![text(self.t("Настройки буфера обмена","Clipboard settings")).size(24).width(Length::Fill),theme],text(self.t("Экспериментальный режим. Только тестовые данные.","Experiment. Synthetic data only.")).size(17),text(format!("{}: {}",self.t("Записей","Entries"),self.rows.len())),refresh,text(self.t("Горячая клавиша быстрого доступа","Quick access shortcut"))].spacing(16);
+   let mut body=column![row![text(self.t("Настройки буфера обмена","Clipboard settings")).size(24).width(Length::Fill),theme],text(if storage::CANDIDATE{self.t("История хранится локально без шифрования. Не копируйте секреты при включённой записи.","History is stored locally without encryption. Do not copy secrets while recording.")}else{self.t("Экспериментальный режим. Только тестовые данные.","Experiment. Synthetic data only.")}).size(17),text(format!("{}: {}",self.t("Записей","Entries"),self.rows.len())),refresh,text(self.t("Горячая клавиша быстрого доступа","Quick access shortcut"))].spacing(16);
    if let Some(key)=self.hotkey{
     let current=names[HOTKEYS.iter().position(|k|*k==key).unwrap_or(0)];
     if self.hotkey_pending{body=body.push(text(self.t("Применение…","Applying…")));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::Hotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])));}
@@ -198,7 +198,7 @@ impl App{
    if self.hotkey.is_some(){
     body=body.push(text(if self.record_fault{self.t("Запись остановлена из-за ошибки","Recording stopped on error")}else if self.recording{self.t("Запись включена","Recording on")}else{self.t("Запись выключена","Recording off")}));
     let change=if self.recording{false}else{true};
-    body=body.push(button(if change{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")}else{self.t("Приостановить запись","Pause recording")}).on_press_maybe((!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending).then_some(Message::Recording(change))));
+    body=body.push(button(if change{if storage::CANDIDATE{self.t("Разрешить запись до закрытия плагина","Allow recording for this session")}else{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")}}else{self.t("Приостановить запись","Pause recording")}).on_press_maybe((!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending).then_some(Message::Recording(change))));
     body=body.push(text(self.t("Дополнительные исключения (имена EXE через ;)","Additional exclusions (EXE names separated by ;)")).size(13));
     let field=text_input("example.exe; other.exe",&self.exclusions).id(exclusions_id());
     let field=if self.privacy_pending{field}else{field.on_input(Message::Exclusions)};
@@ -215,7 +215,7 @@ impl App{
    for r in &self.rows{
     items=items.push(button(column![text(&r.title).size(15),text(&r.source).size(11)].spacing(3)).width(Length::Fill).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){button::primary}else{button::secondary}));
    }
-   return container(column![row![text(self.t("Быстрый доступ","Quick access")).size(22).width(Length::Fill),refresh],text_input(self.t("Поиск в истории","Search history"),&self.query).id(search_id()).on_input(Message::Query),scrollable(items).height(Length::Fill),text(if self.target.is_some(){self.t("Ctrl+Enter — вставить, Ctrl+Shift+Enter — только текст","Ctrl+Enter — paste, Ctrl+Shift+Enter — plain text")}else{self.t("До 100 записей · тестовое копирование","Up to 100 entries · test copy")}).size(12),row![button(self.t("Вставить","Paste")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(false))),button(self.t("Вставить текст","Paste text")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(true)))].spacing(6),text(&self.notice).size(12),text(&self.error).size(12),row![button(self.t("Копировать","Copy")).on_press_maybe(self.selected_key().map(|_|Message::Copy(false))),button(self.t("Только текст","Plain text")).on_press_maybe(self.selected_key().map(|_|Message::Copy(true))),button(self.t("Закрыть","Close")).on_press(Message::Close)].spacing(6)].spacing(10)).padding(14).width(Length::Fill).height(Length::Fill).into();
+   return container(column![row![text(self.t("Быстрый доступ","Quick access")).size(22).width(Length::Fill),refresh],text_input(self.t("Поиск в истории","Search history"),&self.query).id(search_id()).on_input(Message::Query),scrollable(items).height(Length::Fill),text(if self.target.is_some(){self.t("Ctrl+Enter — вставить, Ctrl+Shift+Enter — только текст","Ctrl+Enter — paste, Ctrl+Shift+Enter — plain text")}else{if storage::CANDIDATE{self.t("До 100 записей · копирование","Up to 100 entries · copy")}else{self.t("До 100 записей · тестовое копирование","Up to 100 entries · test copy")}}).size(12),row![button(self.t("Вставить","Paste")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(false))),button(self.t("Вставить текст","Paste text")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(true)))].spacing(6),text(&self.notice).size(12),text(&self.error).size(12),row![button(self.t("Копировать","Copy")).on_press_maybe(self.selected_key().map(|_|Message::Copy(false))),button(self.t("Только текст","Plain text")).on_press_maybe(self.selected_key().map(|_|Message::Copy(true))),button(self.t("Закрыть","Close")).on_press(Message::Close)].spacing(6)].spacing(10)).padding(14).width(Length::Fill).height(Length::Fill).into();
   }
   let header=row![text(self.t("История буфера","Clipboard history")).size(24).width(Length::Fill),refresh,theme,button(if self.show_preview{self.t("Скрыть просмотр","Hide preview")}else{self.t("Показать просмотр","Show preview")}).on_press(Message::TogglePreview)].spacing(8);
   let names=[self.t("Всё","All"),self.t("Текст","Text"),self.t("Изображения","Images"),self.t("Файлы","Files"),self.t("Избранное","Favorites"),self.t("Закреплённые","Pinned"),self.t("Ссылки","Links"),"HTML","RTF"];
@@ -256,7 +256,7 @@ impl App{
 fn main()->iced::Result{
  if !storage::allowed(){std::process::exit(2);}
  let path=PathBuf::from(std::env::var_os("APPSHELF_ICED_LAB_DB").expect("parent path"));
- if !storage::lab_data_path(&path){std::process::exit(2);}
+ if !storage::data_path(&path){std::process::exit(2);}
  // An inherited anonymous pipe is held open by the parent; EOF also ends UI on parent crash.
  if std::env::var_os("APPSHELF_LAB_HOTKEY_UI").is_some(){
   let (tx,rx)=mpsc::channel();let _=HOTKEY_RX.set(Mutex::new(rx));
