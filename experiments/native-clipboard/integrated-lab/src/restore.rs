@@ -138,7 +138,7 @@ pub fn verify(parts:&[Part],plain:bool,window:usize)->Result<(),String>{
  if owner_pid()!=std::process::id(){return Err("Unexpected clipboard owner".into());}
  let expected=formats(parts,plain).ok_or("Invalid expected format")?;
  for (f,b) in expected{
-  let raw=read_raw(f,super::FORMAT_BUDGET).ok_or("Missing restored format")?;
+  let raw=read_raw(f,super::FORMAT_BUDGET).map_err(|_|"Missing restored format")?;
   if !super::exact_fixture(&raw,&b){return Err("Restored bytes mismatch".into());}
  }
  if plain{for name in ["HTML Format","Rich Text Format","PNG"]{if super::available(registered(name).ok_or("Registration")?){return Err("Unexpected rich format".into());}}if super::available(15){return Err("Unexpected files".into());}}
