@@ -12,7 +12,7 @@ jobs:
   integrated:
     if: github.ref == 'refs/heads/experiment/native-clipboard-benchmark'
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: experiments/native-clipboard/integrated-lab
@@ -112,6 +112,19 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Candidate build failed'}
           pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/candidate/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/candidate" -CandidateOnly
           if($LASTEXITCODE -ne 0){throw 'Candidate acceptance failed'}
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $package=Join-Path $env:RUNNER_TEMP 'clipboard-rust-preview-test.asplugin'
+          $zip=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
+          try {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path plugin.candidate.json).Path,'plugin.json')
+            foreach($name in @('clipboard_integrated_host.exe','clipboard_integrated_ui.exe')){
+              [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path "target/candidate/release/$name").Path,"bin/$name")
+            }
+          } finally {$zip.Dispose()}
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File HostRuntime.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package -Candidate
+          if($LASTEXITCODE -ne 0){throw 'Candidate AppShelf lifecycle failed'}
+          Get-FileHash -Algorithm SHA256 $package | Format-Table
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,5 +1,5 @@
 ﻿# Windows PowerShell 5.1 -STA; only disposable profiles, no clipboard access.
-param([Parameter(Mandatory=$true)][string]$HostSourceDirectory,[Parameter(Mandatory=$true)][string]$Package)
+param([Parameter(Mandatory=$true)][string]$HostSourceDirectory,[Parameter(Mandatory=$true)][string]$Package,[switch]$Candidate)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Hosted Windows only.' }
 if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
@@ -215,6 +215,7 @@ public static class ClipboardHostTests
     }
 }
 '@
+    if($Candidate){$harness=$harness.Replace('const string Id = "mishakov1c.clipboard.icedlab", Version = "0.0.1";', 'const string Id = "mishakov1c.clipboard.rustpreview", Version = "0.1.0";')}
     $sources = @(
         [IO.File]::ReadAllText((Join-Path $HostSourceDirectory 'PluginProtocol.cs')),
         [IO.File]::ReadAllText((Join-Path $HostSourceDirectory 'PluginPackages.cs')),
