@@ -142,7 +142,8 @@ fn restore(pid:u32,prefix:&str)->Result<(),String>{unsafe{
   thread::sleep(Duration::from_millis(25));
  }
 }}
-struct UiContext<'a>{dispatcher:usize,tx:&'a mpsc::Sender<(u32,u32)>,hotkey:u32,settings_enabled:bool,target:Option<storage::restore::PasteTarget>,recording:bool}
+type UiRequest=(u32,u32,Option<Vec<String>>);
+struct UiContext<'a>{dispatcher:usize,tx:&'a mpsc::Sender<UiRequest>,hotkey:u32,settings_enabled:bool,target:Option<storage::restore::PasteTarget>,recording:bool}
 fn apply_hotkey(dispatcher:Hwnd,path:&Path,key:u32,hotkey:&mut u32,hotkey_id:&mut i32)->(bool,i32){unsafe{
  if !matches!(key,0|0x56|0x42|0x4a|0x48){return (false,0);}
  if key==*hotkey{return (true,0);}
@@ -172,7 +173,13 @@ impl UiChild{
   if let Some(mut out)=child.stdout.take(){
    let tx=ctx.tx.clone();let dispatcher=ctx.dispatcher;
    thread::spawn(move||{let mut b=[0;4];while out.read_exact(&mut b).is_ok(){
-    let key=u32::from_le_bytes(b);if tx.send((pid,key)).is_err(){break;}
+    let key=u32::from_le_bytes(b);
+    let names=if key==0x103{
+     if out.read_exact(&mut b).is_err(){break;}let n=u32::from_le_bytes(b) as usize;
+     if n==0||n>4096{break;}let mut bytes=vec![0;n];if out.read_exact(&mut bytes).is_err(){break;}
+     serde_json::from_slice::<Vec<String>>(&bytes).ok()
+    }else{None};
+    if tx.send((pid,key,names)).is_err(){break;}
     if unsafe{PostMessageW(dispatcher as Hwnd,UI_HOTKEY,0,0)}==0{break;}
    }});
   }
@@ -224,7 +231,7 @@ fn main(){
     if PostMessageW(handle as Hwnd,REQUEST,0,0)==0||end{break;}
    }
   });
-  let (ui_tx,ui_rx)=mpsc::channel::<(u32,u32)>();
+  let (ui_tx,ui_rx)=mpsc::channel::<UiRequest>();
   let mut session=Session{last_id:0,greeted:false,started:false,en:false,path:None};
   let mut history=UiChild::default();let mut settings=UiChild::default();let mut quick=UiChild::default();let mut output=io::stdout().lock();
   let owner=std::env::var("APPSHELF_LAB_OWNER").ok().and_then(|s|s.parse::<u32>().ok()).filter(|p|*p>0);
@@ -240,10 +247,15 @@ fn main(){
     continue;
    }
    if msg.message==UI_HOTKEY&&msg.hwnd==dispatcher{
-    if let Ok((pid,key))=ui_rx.try_recv(){
+    if let Ok((pid,key,names))=ui_rx.try_recv(){
      if owner.is_some()&&session.started&&settings.pid().ok()==Some(pid){
       if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){
-       if matches!(key,0x100|0x101|0x102){
+       if key==0x103{
+        let ok=names.and_then(|n|storage::privacy::Policy::checked(n).ok()).is_some_and(|next|{
+         if next.save(path).is_err(){return false;}policy=next;last_sequence=storage::clipboard_sequence();true
+        });
+        settings.reply(if ok{5}else{4},0);
+       }else if matches!(key,0x100|0x101|0x102){
         let ok=match key{
          0x100=>start_recording(dispatcher,path,&mut store,&mut policy,&mut recording,&mut last_sequence,&mut capture_error).is_ok(),
          0x101=>{stop_recording(dispatcher,&mut recording);true},_=>true

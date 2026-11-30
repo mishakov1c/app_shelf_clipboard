@@ -105,6 +105,17 @@ public static class IntegratedWindow{
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern IntPtr GetFocus();
+ [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
+ [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+ [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
+ public static bool ClickOwnedWindow(IntPtr h,uint pid){
+  Rect r;uint owner;
+  if(h==IntPtr.Zero||GetWindowThreadProcessId(h,out owner)==0||owner!=pid||!IsWindowVisible(h)||!GetWindowRect(h,out r))return false;
+  var p=new Point{X=(r.L+r.R)/2,Y=(r.T+r.B)/2};
+  if(GetAncestor(WindowFromPoint(p),2)!=h||!SetCursorPos(p.X,p.Y)||GetAncestor(WindowFromPoint(p),2)!=h)return false;
+  mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);return true;
+ }
  [DllImport("user32.dll")] static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
  public static void Tap(byte key){keybd_event(key,0,0,UIntPtr.Zero);keybd_event(key,0,2,UIntPtr.Zero);}
  public static void Chord(byte key,bool shift){
@@ -160,7 +171,15 @@ function Request([string]$method,$extra=@{},[int]$timeout=15000){
 function ActivateWriter{
  $writer.Show();$writer.Activate()
  $sw=[Diagnostics.Stopwatch]::StartNew()
- do{[void][IntegratedWindow]::SetForegroundWindow($writer.Handle);[Windows.Forms.Application]::DoEvents();if([IntegratedWindow]::GetForegroundWindow() -eq $writer.Handle){return};Start-Sleep -Milliseconds 25}while($sw.ElapsedMilliseconds -lt 3000)
+ do{
+  [void][IntegratedWindow]::SetForegroundWindow($writer.Handle);[Windows.Forms.Application]::DoEvents()
+  if([IntegratedWindow]::GetForegroundWindow() -eq $writer.Handle){return}
+  $writer.TopMost=$true;[Windows.Forms.Application]::DoEvents()
+  if([IntegratedWindow]::ClickOwnedWindow($writer.Handle,[uint32]$PID)){[Windows.Forms.Application]::DoEvents()}
+  $writer.TopMost=$false
+  if([IntegratedWindow]::GetForegroundWindow() -eq $writer.Handle){return}
+  Start-Sleep -Milliseconds 50
+ }while($sw.ElapsedMilliseconds -lt 5000)
  throw "Synthetic writer foreground unavailable: expected=$($writer.Handle), actual=$([IntegratedWindow]::GetForegroundWindow())"
 }
 function WaitCount([int]$expected){$s=[Diagnostics.Stopwatch]::StartNew();do{if((Request 'labCount').count -eq $expected){return};Start-Sleep -Milliseconds 50}while($s.ElapsedMilliseconds -lt 8000);throw "Expected $expected captures"}
@@ -260,6 +279,29 @@ try{
   $rejected=$false
   try{[void](Request 'labRecord')}catch{if($_.Exception.Message -match 'Invalid privacy settings'){$rejected=$true}else{throw}}
   if(-not $rejected -or (Request 'labStatus').recording){throw 'Corrupt policy did not fail closed'}
+  [void](Request 'labPrivacy' @{exclusions=@($exeName)})
+  $settings=Request 'settings';$children.Add([int]$settings.uiPid);$s=WaitWindow $settings.uiPid 'ClipboardPlugin — Settings'
+  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Privacy settings foreground unavailable'}
+  [IntegratedWindow]::Chord(0x45,$false);Start-Sleep -Milliseconds 150
+  [IntegratedWindow]::Chord(0x41,$false);[IntegratedWindow]::Tap(8)
+  [Windows.Forms.SendKeys]::SendWait('notepad.exe');[IntegratedWindow]::Chord(0x53,$false)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  do{$policy=Get-Content -Raw $policyPath|ConvertFrom-Json;if($policy.exclusions.Count -eq 1 -and $policy.exclusions[0] -eq 'notepad.exe'){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
+  if($policy.exclusions.Count -ne 1 -or $policy.exclusions[0] -ne 'notepad.exe'){throw 'UI exclusion save failed'}
+  Start-Sleep -Milliseconds 2200
+  [IntegratedWindow]::Chord(0x52,$false)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  do{$recording=(Request 'labStatus').recording;if($recording){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
+  if(-not $recording){throw 'UI explicit consent failed'}
+  Start-Sleep -Milliseconds 2200
+  [IntegratedWindow]::Chord(0x52,$false)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  do{$recording=(Request 'labStatus').recording;if(-not $recording){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
+  if($recording){throw 'UI pause failed'}
+  [void][IntegratedWindow]::PostMessage($s.MainWindowHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
+  if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Privacy settings close failed'};$s.Dispose()
+  Record 'actual privacy editor, explicit consent and pause' 1 'pass'
   [void](Request 'labPrivacy' @{exclusions=@($exeName)})
   [void](Request 'labRecord');$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-EXCLUDED-AGAIN');Start-Sleep -Milliseconds 600;WaitCount 2
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Privacy host shutdown failed'}

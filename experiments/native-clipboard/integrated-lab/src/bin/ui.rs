@@ -9,9 +9,10 @@ fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json
 fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if quick{460.0}else{900.0},height:if quick{500.0}else{600.0}};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
 const PAGE:usize=100;
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
-struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool}
+fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
+struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
-#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool)}
+#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
@@ -20,7 +21,8 @@ impl App{
  }
  fn with_path(path:PathBuf,en:bool,settings:bool,quick:bool)->Self{
   let prefs=preferences(&path,settings,quick);
-  let mut a=Self{path,en,settings,quick,dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false};
+  let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
+  let mut a=Self{path,en,settings,quick,dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false};
   a.check_revision();a.reload();a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
@@ -52,15 +54,27 @@ impl App{
   }
  }
  fn set_hotkey(&mut self,key:u32){
-  if !self.settings||self.hotkey.is_none()||self.hotkey_pending||self.record_pending||!HOTKEYS.contains(&key){return;}
+  if !self.settings||self.hotkey.is_none()||self.hotkey_pending||self.record_pending||self.privacy_pending||!HOTKEYS.contains(&key){return;}
   self.error.clear();self.notice.clear();
   let mut out=std::io::stdout().lock();
   match out.write_all(&key.to_le_bytes()).and_then(|_|out.flush()){Ok(())=>self.hotkey_pending=true,Err(_)=>self.error=self.t("Связь с хостом потеряна","Host connection lost").into()}
  }
  fn recording_request(&mut self,key:u32){
-  if !self.settings||self.hotkey.is_none()||self.hotkey_pending||self.record_pending{return;}
+  if !self.settings||self.hotkey.is_none()||self.hotkey_pending||self.record_pending||self.privacy_pending{return;}
   let mut out=std::io::stdout().lock();
   match out.write_all(&key.to_le_bytes()).and_then(|_|out.flush()){Ok(())=>self.record_pending=true,Err(_)=>self.error=self.t("Связь с хостом потеряна","Host connection lost").into()}
+ }
+ fn save_exclusions(&mut self){
+  if !self.settings||self.hotkey.is_none()||self.hotkey_pending||self.record_pending||self.privacy_pending{return;}
+  self.error.clear();self.notice.clear();
+  let names=self.exclusions.split(';').map(str::trim).filter(|s|!s.is_empty()).map(str::to_string).collect();
+  let Ok(policy)=storage::privacy::Policy::checked(names)else{self.error=self.t("Укажите имена EXE через точку с запятой, не более 24.","Enter up to 24 EXE names separated by semicolons.").into();return;};
+  let Ok(bytes)=serde_json::to_vec(&policy.exclusions)else{return;};
+  if bytes.len()>4096{return;}
+  let mut out=std::io::stdout().lock();
+  match out.write_all(&0x103u32.to_le_bytes()).and_then(|_|out.write_all(&(bytes.len() as u32).to_le_bytes())).and_then(|_|out.write_all(&bytes)).and_then(|_|out.flush()){
+   Ok(())=>self.privacy_pending=true,Err(_)=>self.error=self.t("Связь с хостом потеряна","Host connection lost").into()
+  }
  }
  fn read_hotkey_reply(&mut self){
   if let Some((tag,key))=HOTKEY_RX.get().and_then(|r|r.lock().ok()?.try_recv().ok()){
@@ -71,6 +85,12 @@ impl App{
    }else if tag<=3{
     self.record_pending=false;self.recording=key&1!=0;self.record_fault=key&2!=0;
     if tag==2{self.error=self.t("Не удалось включить запись. Проверьте настройки приватности.","Cannot start recording. Check privacy settings.").into();}
+   }else if tag<=5{
+    self.privacy_pending=false;
+    if tag==5{
+     if let Ok(p)=storage::privacy::Policy::load(&self.path){self.exclusions=p.exclusions.join("; ");}
+     self.notice=self.t("Исключения сохранены","Exclusions saved").into();
+    }else{self.error=self.t("Не удалось сохранить исключения","Cannot save exclusions").into();}
    }
   }
  }
@@ -146,6 +166,10 @@ impl App{
    Message::Escape=>{if self.confirm.is_some(){self.confirm=None;}else{return self.update(Message::Close);}},
    Message::Shortcut(n)=>{if self.settings{if let Some(key)=HOTKEYS.get(n as usize){self.set_hotkey(*key);}}},
    Message::Recording(on)=>{self.error.clear();self.recording_request(if on{0x100}else{0x101});},
+   Message::ToggleRecording=>{if self.settings{return self.update(Message::Recording(!self.recording));}},
+   Message::Exclusions(s)=>{if self.settings&&!self.privacy_pending{self.exclusions=s.chars().take(3200).collect();}},
+   Message::SaveExclusions=>self.save_exclusions(),
+   Message::FocusExclusions=>{if self.settings&&self.hotkey.is_some(){return iced::widget::text_input::focus(exclusions_id());}},
    Message::Copy(plain)=>self.copy(plain),Message::Export=>self.export(),Message::Hotkey(key)=>self.set_hotkey(key),
    Message::Paste(plain)=>{if self.quick&&self.target.is_some()&&self.paste(plain){self.persist();return iced::window::get_latest().and_then(iced::window::close);}},
    Message::Close=>{self.persist();return iced::window::get_latest().and_then(iced::window::close);},
@@ -174,13 +198,17 @@ impl App{
    if self.hotkey.is_some(){
     body=body.push(text(if self.record_fault{self.t("Запись остановлена из-за ошибки","Recording stopped on error")}else if self.recording{self.t("Запись включена","Recording on")}else{self.t("Запись выключена","Recording off")}));
     let change=if self.recording{false}else{true};
-    body=body.push(button(if change{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")}else{self.t("Приостановить запись","Pause recording")}).on_press_maybe((!self.record_pending&&!self.hotkey_pending).then_some(Message::Recording(change))));
-    let exclusions=storage::privacy::Policy::load(&self.path).map(|p|p.exclusions.join(", ")).unwrap_or_else(|_|self.t("Ошибка настроек приватности","Invalid privacy settings").into());
-    body=body.push(text(format!("{}: {}",self.t("Дополнительные исключения","Additional exclusions"),exclusions)).size(13));
+    body=body.push(button(if change{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")}else{self.t("Приостановить запись","Pause recording")}).on_press_maybe((!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending).then_some(Message::Recording(change))));
+    body=body.push(text(self.t("Дополнительные исключения (имена EXE через ;)","Additional exclusions (EXE names separated by ;)")).size(13));
+    let field=text_input("example.exe; other.exe",&self.exclusions).id(exclusions_id());
+    let field=if self.privacy_pending{field}else{field.on_input(Message::Exclusions)};
+    body=body.push(row![field,button(self.t("Сохранить","Save")).on_press_maybe((!self.privacy_pending&&!self.record_pending&&!self.hotkey_pending).then_some(Message::SaveExclusions))].spacing(8));
+    if storage::privacy::Policy::load(&self.path).is_err(){body=body.push(text(self.t("Настройки приватности повреждены. Сохраните корректный список.","Privacy settings damaged. Save a valid list.")).size(12));}
+    body=body.push(text(self.t("Ctrl+R — запись; Ctrl+E — исключения; Ctrl+S — сохранить","Ctrl+R — recording; Ctrl+E — exclusions; Ctrl+S — save")).size(12));
     body=body.push(text(self.t("Парольные менеджеры и приватные форматы исключаются автоматически.","Password managers and privacy-marked formats are excluded automatically.")).size(12));
    }
    body=body.push(text(self.t("Ctrl+1–5 — выбор сочетания","Ctrl+1–5 — select shortcut")).size(12)).push(text(&self.notice)).push(text(&self.error));
-   return container(body).padding(20).width(Length::Fill).height(Length::Fill).into();
+   return container(scrollable(body)).padding(20).width(Length::Fill).height(Length::Fill).into();
   }
   if self.quick{
    let mut items=Column::new().spacing(5);
@@ -249,7 +277,7 @@ fn main()->iced::Result{
      Key::Named(Named::Enter) if modifiers.control()=>Some(Message::Paste(modifiers.shift())),
      Key::Named(Named::Escape)=>Some(Message::Escape),
      Key::Character(c) if modifiers.control()&&!modifiers.alt()&&!modifiers.shift()=>match c.to_ascii_lowercase().as_str(){
-      "f"=>Some(Message::FocusSearch),"p"=>Some(Message::PinSelected),"d"=>Some(Message::FavoriteSelected),
+      "f"=>Some(Message::FocusSearch),"p"=>Some(Message::PinSelected),"d"=>Some(Message::FavoriteSelected),"r"=>Some(Message::ToggleRecording),"e"=>Some(Message::FocusExclusions),"s"=>Some(Message::SaveExclusions),
       "1"=>Some(Message::Shortcut(0)),"2"=>Some(Message::Shortcut(1)),"3"=>Some(Message::Shortcut(2)),"4"=>Some(Message::Shortcut(3)),"5"=>Some(Message::Shortcut(4)),_=>None
      },
      Key::Named(Named::Delete) if modifiers.control()=>Some(Message::AskClear(modifiers.shift())),
