@@ -161,7 +161,7 @@ function ActivateWriter{
  $writer.Show();$writer.Activate()
  $sw=[Diagnostics.Stopwatch]::StartNew()
  do{[void][IntegratedWindow]::SetForegroundWindow($writer.Handle);[Windows.Forms.Application]::DoEvents();if([IntegratedWindow]::GetForegroundWindow() -eq $writer.Handle){return};Start-Sleep -Milliseconds 25}while($sw.ElapsedMilliseconds -lt 3000)
- throw 'Synthetic writer foreground unavailable'
+ throw "Synthetic writer foreground unavailable: expected=$($writer.Handle), actual=$([IntegratedWindow]::GetForegroundWindow())"
 }
 function WaitCount([int]$expected){$s=[Diagnostics.Stopwatch]::StartNew();do{if((Request 'labCount').count -eq $expected){return};Start-Sleep -Milliseconds 50}while($s.ElapsedMilliseconds -lt 8000);throw "Expected $expected captures"}
 function WaitWindow([int]$child,[string]$title){
@@ -493,8 +493,19 @@ try{
  Sample 'on closed'
  $u=OpenHistory 16
  $again=Request 'invoke' @{commandId='open'};if($again.uiPid -ne $u.Id){throw 'Duplicate UI'}
+ # Minimize only the known test UI before transferring foreground to the writer.
+ # A live but minimized manager must still receive the next capture.
+ $u.Refresh();$historyWindow=$u.MainWindowHandle
+ [void][IntegratedWindow]::ShowWindow($historyWindow,6)
+ ActivateWriter
+ $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-WHILE-OPEN');WaitCount 17
+ $u.Refresh();if($u.HasExited){throw 'History exited while minimized'}
+ $again=Request 'invoke' @{commandId='open'};if($again.uiPid -ne $u.Id){throw 'History replaced after minimized capture'}
+ $sw=[Diagnostics.Stopwatch]::StartNew()
+ do{$u.Refresh();if($u.MainWindowTitle -eq 'AppShelf — Clipboard (17)'){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 8000)
+ if($u.MainWindowTitle -ne 'AppShelf — Clipboard (17)'){throw 'History did not refresh after minimized capture'}
+ Record 'capture while history minimized and live refresh after restore' 1 'pass'
  Screenshot $u 'mixed-history'
- ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-WHILE-OPEN');WaitCount 17
  Sample 'on window mixed' $u
  CloseUI $u
  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AFTER-CLOSE');WaitCount 18
