@@ -34,6 +34,7 @@ type Hwnd = *mut c_void;
 const ID:&str="mishakov1c.clipboard.icedlab";
 const VERSION:&str="0.0.1";
 const REQUEST:u32=0x8001;
+const UI_HOTKEY:u32=0x8002;
 const MAX_FRAME:usize=65536;
 fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(Some(0)).collect()}
 extern "system" fn wndproc(h:Hwnd,m:u32,w:usize,l:isize)->isize { unsafe {
@@ -137,19 +138,46 @@ fn restore(pid:u32,prefix:&str)->Result<(),String>{unsafe{
   thread::sleep(Duration::from_millis(25));
  }
 }}
+struct UiContext<'a>{dispatcher:usize,tx:&'a mpsc::Sender<(u32,u32)>,hotkey:u32,settings_enabled:bool,target:Option<storage::restore::PasteTarget>}
+fn apply_hotkey(dispatcher:Hwnd,path:&Path,key:u32,hotkey:&mut u32,hotkey_id:&mut i32)->(bool,i32){unsafe{
+ if !matches!(key,0|0x56|0x42|0x4a|0x48){return (false,0);}
+ if key==*hotkey{return (true,0);}
+ let next=if *hotkey_id==0x41{0x42}else{0x41};
+ if key!=0&&RegisterHotKey(dispatcher,next,0x4006,key)==0{return (false,std::io::Error::last_os_error().raw_os_error().unwrap_or(0));}
+ if storage::preferences::save(path,"hotkey.json",&key).is_err(){if key!=0{UnregisterHotKey(dispatcher,next);}return (false,0);}
+ if *hotkey!=0{UnregisterHotKey(dispatcher,*hotkey_id);}
+ *hotkey=key;*hotkey_id=next;(true,0)
+}}
 #[derive(Default)]struct UiChild(Option<Child>);
 impl UiChild{
  fn pid(&mut self)->Result<u32,String>{
   if let Some(c)=self.0.as_mut(){if c.try_wait().map_err(|_|"UI status")?.is_none(){return Ok(c.id());}}
   self.0=None;Ok(0)
  }
- fn show(&mut self,path:&Path,en:bool,mode:u8)->Result<u32,String>{
+ fn show(&mut self,path:&Path,en:bool,mode:u8,ctx:UiContext<'_>)->Result<u32,String>{
   let prefix=match mode{1=>localized(en,"ClipboardPlugin — Настройки","ClipboardPlugin — Settings"),2=>localized(en,"Буфер обмена — Быстрый доступ","Clipboard — Quick access"),_=>localized(en,"AppShelf — Буфер обмена","AppShelf — Clipboard")};
   let pid=self.pid()?;if pid!=0{restore(pid,prefix)?;return Ok(pid);}
   let exe=std::env::current_exe().map_err(|_|"host exe")?.with_file_name("clipboard_integrated_ui.exe");
-  let child=Command::new(exe).env("APPSHELF_ICED_LAB_DB",path).arg(if en{"--en"}else{"--ru"}).arg(match mode{1=>"--settings",2=>"--quick",_=>"--history"})
-   .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).creation_flags(0x08000000).spawn().map_err(|_|"UI spawn")?;
-  let pid=child.id();self.0=Some(child);Ok(pid)
+  let mut cmd=Command::new(exe);
+  cmd.env("APPSHELF_ICED_LAB_DB",path).env_remove("APPSHELF_LAB_PASTE_TARGET").env_remove("APPSHELF_LAB_HOTKEY_UI")
+   .arg(if en{"--en"}else{"--ru"}).arg(match mode{1=>"--settings",2=>"--quick",_=>"--history"})
+   .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).creation_flags(0x08000000);
+  if mode==2{if let Some(t)=ctx.target{cmd.env("APPSHELF_LAB_PASTE_TARGET",serde_json::to_string(&t).map_err(|_|"Target encoding")?);}}
+  if mode==1&&ctx.settings_enabled{cmd.env("APPSHELF_LAB_HOTKEY_UI",ctx.hotkey.to_string()).stdout(Stdio::piped());}
+  let mut child=cmd.spawn().map_err(|_|"UI spawn")?;let pid=child.id();
+  if let Some(mut out)=child.stdout.take(){
+   let tx=ctx.tx.clone();let dispatcher=ctx.dispatcher;
+   thread::spawn(move||{let mut b=[0;4];while out.read_exact(&mut b).is_ok(){
+    let key=u32::from_le_bytes(b);if tx.send((pid,key)).is_err(){break;}
+    if unsafe{PostMessageW(dispatcher as Hwnd,UI_HOTKEY,0,0)}==0{break;}
+   }});
+  }
+  self.0=Some(child);Ok(pid)
+ }
+ fn hotkey_reply(&mut self,accepted:bool,key:u32){
+  if let Some(input)=self.0.as_mut().and_then(|c|c.stdin.as_mut()){
+   let mut b=[0u8;8];b[..4].copy_from_slice(&(accepted as u32).to_le_bytes());b[4..].copy_from_slice(&key.to_le_bytes());let _=input.write_all(&b).and_then(|_|input.flush());
+  }
  }
 }
 impl Drop for UiChild{fn drop(&mut self){
@@ -175,6 +203,7 @@ fn main(){
     if PostMessageW(handle as Hwnd,REQUEST,0,0)==0||end{break;}
    }
   });
+  let (ui_tx,ui_rx)=mpsc::channel::<(u32,u32)>();
   let mut session=Session{last_id:0,greeted:false,started:false,en:false,path:None};
   let mut history=UiChild::default();let mut settings=UiChild::default();let mut quick=UiChild::default();let mut output=io::stdout().lock();
   let owner=std::env::var("APPSHELF_LAB_OWNER").ok().and_then(|s|s.parse::<u32>().ok()).filter(|p|*p>0);
@@ -186,7 +215,15 @@ fn main(){
    if GetMessageW(&mut msg,null_mut(),0,0)<=0{break;}
    if msg.message==0x0312&&msg.hwnd==dispatcher&&hotkey!=0&&msg.wparam==hotkey_id as usize{
     let modifiers=(msg.lparam as u32)&0xffff;let key=(msg.lparam as u32)>>16;
-    if modifiers==6&&key==hotkey{if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){let _=quick.show(path,session.en,2);}}
+    if modifiers==6&&key==hotkey{if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){let target=storage::restore::snapshot_target();let _=quick.show(path,session.en,2,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:false,target});}}
+    continue;
+   }
+   if msg.message==UI_HOTKEY&&msg.hwnd==dispatcher{
+    if let Ok((pid,key))=ui_rx.try_recv(){
+     if owner.is_some()&&session.started&&settings.pid().ok()==Some(pid){
+      if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){let (ok,_)=apply_hotkey(dispatcher,path,key,&mut hotkey,&mut hotkey_id);settings.hotkey_reply(ok,hotkey);}
+     }
+    }
     continue;
    }
    if msg.message==0x031d && msg.hwnd==dispatcher && recording{
@@ -217,7 +254,8 @@ fn main(){
      },
      Action::History|Action::Settings|Action::Quick=>{
       if !lab_path(path){return Err("invalid lab path".into());}
-      let pid=match action{Action::History=>history.show(path,session.en,0)?,Action::Settings=>settings.show(path,session.en,1)?,_=>quick.show(path,session.en,2)?};
+      let ctx=UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:owner.is_some()&&session.started,target:None};
+      let pid=match action{Action::History=>history.show(path,session.en,0,ctx)?,Action::Settings=>settings.show(path,session.en,1,ctx)?,_=>quick.show(path,session.en,2,ctx)?};
       response["uiPid"]=json!(pid);
      },
      Action::Restore|Action::VerifyRestore|Action::Paste=>{
@@ -235,13 +273,7 @@ fn main(){
      Action::Hotkey=>{
       if owner.is_none()||!session.started||!lab_path(path){return Err("Test hotkey unavailable".into());}
       let key=m.get("key").and_then(Value::as_u64).filter(|v|matches!(*v,0|0x56|0x42|0x4a|0x48)).ok_or("Invalid hotkey")? as u32;
-      let mut accepted=true;let mut win32_error=0;
-      if key!=hotkey{
-       let next=if hotkey_id==0x41{0x42}else{0x41};
-       if key!=0&&RegisterHotKey(dispatcher,next,0x4006,key)==0{win32_error=std::io::Error::last_os_error().raw_os_error().unwrap_or(0);accepted=false;}
-       else if storage::preferences::save(path,"hotkey.json",&key).is_err(){if key!=0{UnregisterHotKey(dispatcher,next);}accepted=false;}
-       else{if hotkey!=0{UnregisterHotKey(dispatcher,hotkey_id);}hotkey=key;hotkey_id=next;}
-      }
+      let (accepted,win32_error)=apply_hotkey(dispatcher,path,key,&mut hotkey,&mut hotkey_id);
       response["accepted"]=json!(accepted);response["key"]=json!(hotkey);response["win32Error"]=json!(win32_error);
      },
      Action::Record=>{

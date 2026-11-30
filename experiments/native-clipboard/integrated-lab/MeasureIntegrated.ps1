@@ -105,6 +105,12 @@ public static class IntegratedWindow{
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern IntPtr GetFocus();
+ [DllImport("user32.dll")] static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
+ public static void Chord(byte key,bool shift){
+  keybd_event(0x11,0,0,UIntPtr.Zero);if(shift)keybd_event(0x10,0,0,UIntPtr.Zero);
+  keybd_event(key,0,0,UIntPtr.Zero);keybd_event(key,0,2,UIntPtr.Zero);
+  if(shift)keybd_event(0x10,0,2,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);
+ }
  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h,uint flags);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder s,int n);
  public static string ClassName(IntPtr h){var b=new System.Text.StringBuilder(256);GetClassName(h,b,b.Capacity);return b.ToString();}
@@ -249,6 +255,26 @@ try{
   if($field.Text -ne 'APPSHELF-LAB-MIXEDAPPSHELF-LAB-MIXED'){throw 'Rich restoration paste mismatch'}
   [void](Request 'labVerifyRestore' @{fixture='mixed';plain=$false})
   Start-Sleep -Milliseconds 350;WaitCount 1
+  Write-Host 'CASE actual hotkey, quick UI Ctrl+Enter and original EDIT'
+  $hot=Request 'labHotkey' @{key=0x4A};if(-not $hot.accepted){throw 'Test hotkey unavailable'}
+  $field.Clear();[void]$field.Focus();[Windows.Forms.Application]::DoEvents()
+  # Restore known writer ownership; same fixture is deduplicated.
+  $last=[SyntheticClipboard]::WriteFormat($hwnd,'mixed');Start-Sleep -Milliseconds 350;WaitCount 1
+  if([IntegratedWindow]::GetForegroundWindow() -ne $writer.Handle -or [IntegratedWindow]::GetFocus() -ne $field.Handle){throw 'Original test focus unavailable'}
+  [IntegratedWindow]::Chord(0x4A,$true)
+  $sw=[Diagnostics.Stopwatch]::StartNew();$quickId=0
+  do{[Windows.Forms.Application]::DoEvents();$quickId=(Request 'labStatus').quickPid;if($quickId -gt 0){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 8000)
+  if($quickId -le 0){throw 'Physical hotkey did not open quick window'}
+  $children.Add([int]$quickId);$q=WaitWindow $quickId 'Clipboard — Quick access'
+  [void][IntegratedWindow]::SetForegroundWindow($q.MainWindowHandle)
+  [Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $q.MainWindowHandle){throw 'Quick window did not receive focus'}
+  [IntegratedWindow]::Chord(0x0D,$false)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  do{[Windows.Forms.Application]::DoEvents();if($q.HasExited -and $field.Text -eq 'APPSHELF-LAB-MIXED'){break};Start-Sleep -Milliseconds 25}while($sw.ElapsedMilliseconds -lt 8000)
+  if(-not $q.HasExited -or $field.Text -ne 'APPSHELF-LAB-MIXED'){throw 'Quick UI paste or close failed'}
+  $q.Dispose();WaitCount 1;[void](Request 'labHotkey' @{key=0})
+  Record 'physical hotkey and quick UI paste to original EDIT' 1 'pass'
   [void](Request 'labStop')
   $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-RESTORE-CLEANUP')
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Restore host shutdown failed'}

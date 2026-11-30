@@ -1,19 +1,21 @@
 use clipboard_integrated_lab::{self as storage,Store,Row,Detail};
 use iced::{Element,Length,Theme,Task};
 use iced::widget::{button,column,container,image,row,scrollable,text,text_input,Column};
-use std::{io::Read,path::{Path,PathBuf},time::Duration};
+use std::{io::{Read,Write},path::{Path,PathBuf},time::Duration,sync::{mpsc,Mutex,OnceLock}};
+static HOTKEY_RX:OnceLock<Mutex<mpsc::Receiver<(bool,u32)>>>=OnceLock::new();
+const HOTKEYS:[u32;5]=[0,0x56,0x42,0x4a,0x48];
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Preferences{dark:bool,preview:bool,width:f32,height:f32}
 fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json"}else if quick{"quick.json"}else{"manager.json"}}
 fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if quick{460.0}else{900.0},height:if quick{500.0}else{600.0}};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
 const PAGE:usize=100;
-struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String}
+struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
-#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export}
+#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32)}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
   let path=PathBuf::from(std::env::var_os("APPSHELF_ICED_LAB_DB").expect("parent path"));let prefs=preferences(&path,args.iter().any(|s|s=="--settings"),args.iter().any(|s|s=="--quick"));
-  let mut a=Self{path,en:args.iter().any(|s|s=="--en"),settings:args.iter().any(|s|s=="--settings"),quick:args.iter().any(|s|s=="--quick"),dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new()};
+  let mut a=Self{path,en:args.iter().any(|s|s=="--en"),settings:args.iter().any(|s|s=="--settings"),quick:args.iter().any(|s|s=="--quick"),dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false};
   a.check_revision();a.reload();a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
@@ -35,6 +37,28 @@ impl App{
   if !self.path.parent().is_some_and(|p|p.exists()){return;}
   self.prefs.dark=self.dark;self.prefs.preview=self.show_preview;
   match storage::preferences::save(&self.path,prefs_name(self.settings,self.quick),&self.prefs){Ok(())=>self.dirty=false,Err(e)=>{self.error=e;self.dirty=false;}}
+ }
+ fn paste(&mut self,plain:bool)->bool{
+  if !self.quick{return false;}
+  let Some(target)=self.target.take()else{self.error=self.t("Исходное поле недоступно","Original field unavailable").into();return false;};
+  let Some(key)=self.selected_key()else{return false;};
+  match Store::readonly(&self.path).and_then(|s|s.ok_or("no database".into())).and_then(|s|s.parts(&key)).and_then(|p|storage::restore::quick_paste(&p,plain,target)){
+   Ok(())=>true,Err(e)=>{self.error=e;false}
+  }
+ }
+ fn set_hotkey(&mut self,key:u32){
+  if !self.settings||self.hotkey.is_none()||self.hotkey_pending||!HOTKEYS.contains(&key){return;}
+  self.error.clear();self.notice.clear();
+  let mut out=std::io::stdout().lock();
+  match out.write_all(&key.to_le_bytes()).and_then(|_|out.flush()){Ok(())=>self.hotkey_pending=true,Err(_)=>self.error=self.t("Связь с хостом потеряна","Host connection lost").into()}
+ }
+ fn read_hotkey_reply(&mut self){
+  if !self.hotkey_pending{return;}
+  if let Some((ok,key))=HOTKEY_RX.get().and_then(|r|r.lock().ok()?.try_recv().ok()){
+   self.hotkey_pending=false;self.hotkey=Some(key);
+   if ok{self.notice=self.t("Сочетание сохранено","Shortcut saved").into();}
+   else{self.error=self.t("Сочетание занято или не удалось сохранить настройку","Shortcut unavailable or settings write failed").into();}
+  }
  }
  fn copy(&mut self,plain:bool){
   self.notice.clear();
@@ -96,10 +120,11 @@ impl App{
    Message::Ask(c)=>self.confirm=Some(c),Message::Cancel=>self.confirm=None,
    Message::Apply=>{if let Some(c)=self.confirm.take(){match c{Confirm::Delete(k)=>self.modify(k,2,false),Confirm::Clear(all)=>self.modify([0;32],if all{4}else{3},false)}}},
    Message::Format(f)=>self.choose(f),Message::TogglePreview=>{self.show_preview=!self.show_preview;self.dirty=true;self.persist();self.load_page();},
-   Message::Tick=>{self.persist();if self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}},
+   Message::Tick=>{self.persist();self.read_hotkey_reply();if self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}},
    Message::Resized(s)=>{if (340.0..=2400.0).contains(&s.width)&&(300.0..=1600.0).contains(&s.height)&&(self.prefs.width!=s.width||self.prefs.height!=s.height){self.prefs.width=s.width;self.prefs.height=s.height;self.dirty=true;}},
    Message::Move(d)=>{if self.quick&&!self.rows.is_empty(){let i=self.selected.and_then(|id|self.rows.iter().position(|r|r.id==id)).unwrap_or(0);let next=(i as i32+d).clamp(0,self.rows.len() as i32-1) as usize;self.select(Some(self.rows[next].id));}},
-   Message::Copy(plain)=>self.copy(plain),Message::Export=>self.export(),
+   Message::Copy(plain)=>self.copy(plain),Message::Export=>self.export(),Message::Hotkey(key)=>self.set_hotkey(key),
+   Message::Paste(plain)=>{if self.quick&&self.target.is_some()&&self.paste(plain){self.persist();return iced::window::get_latest().and_then(iced::window::close);}},
    Message::Close=>{self.persist();return iced::window::get_latest().and_then(iced::window::close);},
   }
   Task::none()
@@ -116,13 +141,22 @@ impl App{
  fn view(&self)->Element<'_,Message>{
   let theme=button(if self.dark{self.t("Светлая","Light")}else{self.t("Тёмная","Dark")}).on_press(Message::Theme);
   let refresh=button(self.t("Обновить","Refresh")).on_press(Message::Refresh);
-  if self.settings{return container(column![row![text(self.t("Настройки буфера обмена","Clipboard settings")).size(24).width(Length::Fill),theme],text(self.t("Экспериментальный режим. Захват только тестовых данных после явного разрешения стендом.","Experiment. Synthetic capture only after explicit test-harness opt-in.")).size(17),text(format!("{}: {}",self.t("Записей","Entries"),self.rows.len())),refresh,text(self.t("Рабочие настройки будут добавлены после приёмки.","Production settings are deferred until acceptance."))].spacing(16)).padding(20).width(Length::Fill).height(Length::Fill).into();}
+  if self.settings{
+   let names=[self.t("Отключено","Disabled"),"Ctrl+Shift+V","Ctrl+Shift+B","Ctrl+Shift+J","Ctrl+Shift+H"];
+   let mut body=column![row![text(self.t("Настройки буфера обмена","Clipboard settings")).size(24).width(Length::Fill),theme],text(self.t("Экспериментальный режим. Только тестовые данные.","Experiment. Synthetic data only.")).size(17),text(format!("{}: {}",self.t("Записей","Entries"),self.rows.len())),refresh,text(self.t("Горячая клавиша быстрого доступа","Quick access shortcut"))].spacing(16);
+   if let Some(key)=self.hotkey{
+    let current=names[HOTKEYS.iter().position(|k|*k==key).unwrap_or(0)];
+    if self.hotkey_pending{body=body.push(text(self.t("Применение…","Applying…")));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::Hotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])));}
+   }else{body=body.push(text(self.t("Настройка недоступна вне тестового стенда","Unavailable outside the test harness")));}
+   body=body.push(text(&self.notice)).push(text(&self.error));
+   return container(body).padding(20).width(Length::Fill).height(Length::Fill).into();
+  }
   if self.quick{
    let mut items=Column::new().spacing(5);
    for r in &self.rows{
     items=items.push(button(column![text(&r.title).size(15),text(&r.source).size(11)].spacing(3)).width(Length::Fill).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){button::primary}else{button::secondary}));
    }
-   return container(column![row![text(self.t("Быстрый доступ","Quick access")).size(22).width(Length::Fill),refresh],text_input(self.t("Поиск в истории","Search history"),&self.query).on_input(Message::Query),scrollable(items).height(Length::Fill),text(self.t("До 100 записей · тестовое копирование","Up to 100 entries · test copy")).size(12),text(&self.notice).size(12),text(&self.error).size(12),row![button(self.t("Копировать","Copy")).on_press_maybe(self.selected_key().map(|_|Message::Copy(false))),button(self.t("Только текст","Plain text")).on_press_maybe(self.selected_key().map(|_|Message::Copy(true))),button(self.t("Закрыть","Close")).on_press(Message::Close)].spacing(6)].spacing(10)).padding(14).width(Length::Fill).height(Length::Fill).into();
+   return container(column![row![text(self.t("Быстрый доступ","Quick access")).size(22).width(Length::Fill),refresh],text_input(self.t("Поиск в истории","Search history"),&self.query).on_input(Message::Query),scrollable(items).height(Length::Fill),text(if self.target.is_some(){self.t("Ctrl+Enter — вставить, Ctrl+Shift+Enter — только текст","Ctrl+Enter — paste, Ctrl+Shift+Enter — plain text")}else{self.t("До 100 записей · тестовое копирование","Up to 100 entries · test copy")}).size(12),row![button(self.t("Вставить","Paste")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(false))),button(self.t("Вставить текст","Paste text")).on_press_maybe((self.target.is_some()&&self.selected_key().is_some()).then_some(Message::Paste(true)))].spacing(6),text(&self.notice).size(12),text(&self.error).size(12),row![button(self.t("Копировать","Copy")).on_press_maybe(self.selected_key().map(|_|Message::Copy(false))),button(self.t("Только текст","Plain text")).on_press_maybe(self.selected_key().map(|_|Message::Copy(true))),button(self.t("Закрыть","Close")).on_press(Message::Close)].spacing(6)].spacing(10)).padding(14).width(Length::Fill).height(Length::Fill).into();
   }
   let header=row![text(self.t("История буфера","Clipboard history")).size(24).width(Length::Fill),refresh,theme,button(if self.show_preview{self.t("Скрыть просмотр","Hide preview")}else{self.t("Показать просмотр","Show preview")}).on_press(Message::TogglePreview)].spacing(8);
   let names=[self.t("Всё","All"),self.t("Текст","Text"),self.t("Изображения","Images"),self.t("Файлы","Files"),self.t("Избранное","Favorites"),self.t("Закреплённые","Pinned"),self.t("Ссылки","Links"),"HTML","RTF"];
@@ -165,13 +199,21 @@ fn main()->iced::Result{
  let path=PathBuf::from(std::env::var_os("APPSHELF_ICED_LAB_DB").expect("parent path"));
  if !storage::lab_data_path(&path){std::process::exit(2);}
  // An inherited anonymous pipe is held open by the parent; EOF also ends UI on parent crash.
- std::thread::spawn(||{let mut input=std::io::stdin().lock();let mut b=[0u8;1];let _=input.read(&mut b);std::process::exit(0);});
+ if std::env::var_os("APPSHELF_LAB_HOTKEY_UI").is_some(){
+  let (tx,rx)=mpsc::channel();let _=HOTKEY_RX.set(Mutex::new(rx));
+  std::thread::spawn(move||{let mut input=std::io::stdin().lock();let mut b=[0u8;8];while input.read_exact(&mut b).is_ok(){
+   let ok=u32::from_le_bytes(b[..4].try_into().unwrap())==1;let key=u32::from_le_bytes(b[4..].try_into().unwrap());if tx.send((ok,key)).is_err(){break;}
+  }std::process::exit(0);});
+ }else{std::thread::spawn(||{let mut input=std::io::stdin().lock();let mut b=[0u8;1];let _=input.read(&mut b);std::process::exit(0);});}
  let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let prefs=preferences(&path,settings,quick);
  iced::application(App::title,App::update,App::view).theme(App::theme)
   .window_size((prefs.width,prefs.height))
   .subscription(|_|iced::Subscription::batch([
    iced::time::every(Duration::from_secs(2)).map(|_|Message::Tick),
    iced::window::resize_events().map(|(_,s)|Message::Resized(s)),
+   iced::event::listen_with(|event,_,_|match event{
+    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed{key:iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),modifiers,..}) if modifiers.control()=>Some(Message::Paste(modifiers.shift())),_=>None
+   }),
    iced::keyboard::on_key_press(|key,_|match key{
     iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)=>Some(Message::Close),
     iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowDown)=>Some(Message::Move(1)),

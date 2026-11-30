@@ -3,7 +3,7 @@ use super::{Hwnd,Part,registered,sequence,owner_pid,read_raw,ClipboardGuard,Open
 use std::ptr::null_mut;
 #[link(name="user32")]extern "system"{
  fn EmptyClipboard()->i32;fn SetClipboardData(f:u32,h:Hwnd)->Hwnd;
- fn GetForegroundWindow()->Hwnd;
+ fn GetForegroundWindow()->Hwnd;fn SetForegroundWindow(h:Hwnd)->i32;
  fn GetAncestor(h:Hwnd,flags:u32)->Hwnd;fn GetClassNameW(h:Hwnd,b:*mut u16,n:i32)->i32;
  fn GetGUIThreadInfo(tid:u32,info:*mut GuiInfo)->i32;
  fn SendMessageTimeoutW(h:Hwnd,m:u32,w:usize,l:isize,flags:u32,timeout:u32,result:*mut usize)->isize;
@@ -71,7 +71,7 @@ pub fn ui_copy(parts:&[Part],plain:bool)->Result<(),String>{
  restore(parts,plain,h as usize).map(|_|())
 }
 // Only the explicit hosted test writer's currently focused standard EDIT control.
-// Never activate another application or synthesize input. UI integration is deferred.
+// No arbitrary application activation or global input injection.
 fn edit_class(class:&str)->bool{
  class.eq_ignore_ascii_case("Edit")||class.get(.."WindowsForms10.Edit.".len()).is_some_and(|prefix|prefix.eq_ignore_ascii_case("WindowsForms10.Edit."))
 }
@@ -89,6 +89,37 @@ fn validate_target(target:usize,writer:u32)->Result<(),String>{unsafe{
  if !edit_class(&class){return Err("Paste target class not allowed".into());}
  Ok(())
 }}
+#[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
+pub struct PasteTarget{root:usize,field:usize,thread:u32,writer:u32,seq:u32,at:i64}
+pub fn snapshot_target()->Option<PasteTarget>{unsafe{
+ let writer=test_owner()?;let root=GetForegroundWindow();let mut owner=0;let tid=GetWindowThreadProcessId(root,&mut owner);
+ if root.is_null()||owner!=writer||tid==0{return None;}
+ let mut info:GuiInfo=std::mem::zeroed();info.size=std::mem::size_of::<GuiInfo>() as u32;
+ if GetGUIThreadInfo(tid,&mut info)==0{return None;}
+ let field=info.focus as usize;validate_target(field,writer).ok()?;
+ Some(PasteTarget{root:root as usize,field,thread:tid,writer,seq:sequence(),at:super::storage::now_ms()})
+}}
+fn snapshot_valid(t:&PasteTarget)->bool{unsafe{
+ let mut p=0;let tid=GetWindowThreadProcessId(t.field as Hwnd,&mut p);
+ test_owner()==Some(t.writer)&&p==t.writer&&tid!=0&&tid==t.thread&&
+ GetAncestor(t.field as Hwnd,2) as usize==t.root&&pid(t.root as Hwnd)==t.writer&&
+ (0..=60_000).contains(&super::storage::now_ms().saturating_sub(t.at))&&sequence()==t.seq&&eligible_owner(t.writer)
+}}
+pub fn quick_paste(parts:&[Part],plain:bool,target:PasteTarget)->Result<(),String>{
+ let quick=unsafe{GetForegroundWindow()};
+ if quick.is_null()||pid(quick)!=std::process::id()||!snapshot_valid(&target){return Err("Original test target or clipboard changed".into());}
+ // Validate the exact saved target before any focus change. No substitute target.
+ if formats(parts,plain).is_none(){return Err("Unsupported restore format".into());}
+ if unsafe{SetForegroundWindow(target.root as Hwnd)}==0{return Err("Cannot restore original test window".into());}
+ let deadline=std::time::Instant::now()+std::time::Duration::from_millis(500);
+ loop{
+  if !snapshot_valid(&target){return Err("Original test target or clipboard changed".into());}
+  if validate_target(target.field,target.writer).is_ok(){break;}
+  if std::time::Instant::now()>=deadline{return Err("Original test field not focused".into());}
+  std::thread::sleep(std::time::Duration::from_millis(15));
+ }
+ paste_test(parts,plain,quick as usize,target.field)
+}
 pub fn paste_test(parts:&[Part],plain:bool,window:usize,target:usize)->Result<(),String>{
  let writer=test_owner().ok_or("Test paste unavailable")?;
  validate_target(target,writer)?;
