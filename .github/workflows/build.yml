@@ -37,13 +37,7 @@ jobs:
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed' }
           rustc +stable --version
-          if(-not(Test-Path Cargo.lock)){
-            cargo +stable generate-lockfile
-            if($LASTEXITCODE -ne 0){throw 'Dependency resolution failed'}
-            Write-Host 'LOCKFILE_BEGIN'
-            Get-Content Cargo.lock | ForEach-Object { Write-Host ('LOCKFILE|'+$_) }
-            Write-Host 'LOCKFILE_END'
-          }
+          if(-not(Test-Path Cargo.lock)){throw 'Committed Cargo.lock required'}
           cargo +stable test --release --locked --lib -- --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Storage acceptance failed' }
           cargo +stable test --release --locked --bin clipboard_integrated_host
