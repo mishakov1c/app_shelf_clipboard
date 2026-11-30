@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly,[switch]$QuickOnly,[switch]$RestoreOnly,[switch]$ManagerOnly)
+param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly,[switch]$QuickOnly,[switch]$RestoreOnly,[switch]$ManagerOnly,[switch]$PrivacyOnly)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Hosted Windows pwsh STA only'}
 Add-Type -AssemblyName System.Windows.Forms
@@ -225,6 +225,42 @@ try{
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
  [void](Request 'startBackground');WaitCount 0
  if(Test-Path $root){throw 'Data created before opt-in'}
+ if($PrivacyOnly){
+  $exeName=([Diagnostics.Process]::GetCurrentProcess().ProcessName+'.exe')
+  [void](Request 'labPrivacy' @{exclusions=@($exeName.ToUpperInvariant())})
+  $policyPath=Join-Path $root 'privacy.json'
+  $policy=Get-Content -Raw $policyPath|ConvertFrom-Json
+  if($policy.exclusions.Count -ne 1 -or $policy.exclusions[0] -cne $exeName.ToLowerInvariant()){throw 'Privacy normalization failed'}
+  $invalid=$false
+  try{[void](Request 'labPrivacy' @{exclusions=@('C:\bad.exe')})}catch{if($_.Exception.Message -match 'Invalid executable name'){$invalid=$true}else{throw}}
+  if(-not $invalid){throw 'Invalid exclusion accepted'}
+  [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 0
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-EXCLUDED');Start-Sleep -Milliseconds 600;WaitCount 0
+  [void](Request 'labPrivacy' @{exclusions=@()});Start-Sleep -Milliseconds 350;WaitCount 0
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-ALLOWED');WaitCount 1
+  [void](Request 'labStop')
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PAUSED');Start-Sleep -Milliseconds 350;WaitCount 1
+  [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 1
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-RESUMED');WaitCount 2
+  [void](Request 'labStop')
+  'invalid json'|Set-Content -Encoding utf8 $policyPath
+  $rejected=$false
+  try{[void](Request 'labRecord')}catch{if($_.Exception.Message -match 'Invalid privacy settings'){$rejected=$true}else{throw}}
+  if(-not $rejected -or (Request 'labStatus').recording){throw 'Corrupt policy did not fail closed'}
+  [void](Request 'labPrivacy' @{exclusions=@($exeName)})
+  [void](Request 'labRecord');$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-EXCLUDED-AGAIN');Start-Sleep -Milliseconds 600;WaitCount 2
+  [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Privacy host shutdown failed'}
+  Record 'owner exclusion, policy changes, pause/resume, invalid policy fail closed' 1 'pass'
+  $p.Dispose();$script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
+  [void](Request 'startBackground')
+  if((Request 'labStatus').recording){throw 'Recording automatically resumed'}
+  $policy=Get-Content -Raw $policyPath|ConvertFrom-Json
+  if($policy.exclusions[0] -ne $exeName){throw 'Exclusion lost on restart'}
+  [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Privacy restart shutdown failed'}
+  Record 'session consent not restored, exclusions persisted' 1 'pass'
+  return
+ }
  if($ManagerOnly){
   [void](Request 'labRecord');Start-Sleep -Milliseconds 350
   foreach($v in @('APPSHELF-LAB-ALPHA','APPSHELF-LAB-BETA','APPSHELF-LAB-GAMMA')){$last=[SyntheticClipboard]::Write($hwnd,$v);Start-Sleep -Milliseconds 100}

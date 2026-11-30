@@ -92,6 +92,12 @@ jobs:
         run: |
           pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/manager" -ManagerOnly
           if($LASTEXITCODE -ne 0){throw 'Manager and settings acceptance failed'}
+      - name: Privacy exclusions and session consent
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/privacy" -PrivacyOnly
+          if($LASTEXITCODE -ne 0){throw 'Privacy acceptance failed'}
       - name: Integrated capture and process-tree resource workload
         if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
         shell: pwsh

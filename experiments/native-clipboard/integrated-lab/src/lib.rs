@@ -4,6 +4,7 @@ pub mod storage;
 pub mod preview;
 pub mod preferences;
 pub mod restore;
+pub mod privacy;
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
 #[link(name="user32")] extern "system" {
@@ -148,6 +149,7 @@ fn fixture_media(kind:&str,seed:u8)->Snapshot{
 }
 impl Store{
  pub fn open(path:&str)->Result<Self,String>{storage::Store::open(Path::new(path),Limits::default()).map(Self).map_err(|e|e.to_string())}
+ pub fn maintain(&mut self)->Result<(),String>{self.0.maintain(storage::now_ms()).map_err(|e|e.to_string())}
  pub fn revision(&self)->Result<i64,String>{self.0.revision().map_err(|e|e.to_string())}
  pub fn count(&self)->Result<i64,String>{self.0.count().map_err(|e|e.to_string())}
  fn save(&mut self,clip:&Snapshot)->Result<(),String>{if self.0.save(clip,storage::now_ms()).map_err(|e|e.to_string())?{Ok(())}else{Err("History quota reached".into())}}
@@ -171,11 +173,11 @@ impl Store{
 }
 // Return true only if the clipboard was temporarily busy. Policy and format
 // rejections are terminal. The caller retains a sequence baseline across opt-in.
-pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool)->Result<bool,String>{
- if !allowed()||owner_pid()!=owner||sequence()!=expected{return Ok(false);}
+pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool,policy:&privacy::Policy)->Result<bool,String>{
+ if !allowed()||owner_pid()!=owner||sequence()!=expected||!privacy::permits(policy,owner){return Ok(false);}
  if unsafe{OpenClipboard(h)}==0{return Ok(true);}
- let clip={let _guard=ClipboardGuard;read_snapshot(owner,expected,general)};
- if let Some(clip)=clip{s.save(&clip)?;}
+ let clip={let _guard=ClipboardGuard;if privacy::permits(policy,owner){read_snapshot(owner,expected,general)}else{None}};
+ if let Some(clip)=clip{if owner_pid()==owner&&sequence()==expected&&privacy::permits(policy,owner){s.save(&clip)?;}}
  Ok(false)
 }
 

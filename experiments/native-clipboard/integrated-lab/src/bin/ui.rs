@@ -2,16 +2,16 @@ use clipboard_integrated_lab::{self as storage,Store,Row,Detail};
 use iced::{Element,Length,Theme,Task};
 use iced::widget::{button,column,container,image,row,scrollable,text,text_input,Column};
 use std::{io::{Read,Write},path::{Path,PathBuf},time::Duration,sync::{mpsc,Mutex,OnceLock}};
-static HOTKEY_RX:OnceLock<Mutex<mpsc::Receiver<(bool,u32)>>>=OnceLock::new();
+static HOTKEY_RX:OnceLock<Mutex<mpsc::Receiver<(u32,u32)>>>=OnceLock::new();
 const HOTKEYS:[u32;5]=[0,0x56,0x42,0x4a,0x48];
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Preferences{dark:bool,preview:bool,width:f32,height:f32}
 fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json"}else if quick{"quick.json"}else{"manager.json"}}
 fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if quick{460.0}else{900.0},height:if quick{500.0}else{600.0}};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
 const PAGE:usize=100;
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
-struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool}
+struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
-#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32)}
+#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool)}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
@@ -20,7 +20,7 @@ impl App{
  }
  fn with_path(path:PathBuf,en:bool,settings:bool,quick:bool)->Self{
   let prefs=preferences(&path,settings,quick);
-  let mut a=Self{path,en,settings,quick,dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false};
+  let mut a=Self{path,en,settings,quick,dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false};
   a.check_revision();a.reload();a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
@@ -52,17 +52,26 @@ impl App{
   }
  }
  fn set_hotkey(&mut self,key:u32){
-  if !self.settings||self.hotkey.is_none()||self.hotkey_pending||!HOTKEYS.contains(&key){return;}
+  if !self.settings||self.hotkey.is_none()||self.hotkey_pending||self.record_pending||!HOTKEYS.contains(&key){return;}
   self.error.clear();self.notice.clear();
   let mut out=std::io::stdout().lock();
   match out.write_all(&key.to_le_bytes()).and_then(|_|out.flush()){Ok(())=>self.hotkey_pending=true,Err(_)=>self.error=self.t("Связь с хостом потеряна","Host connection lost").into()}
  }
+ fn recording_request(&mut self,key:u32){
+  if !self.settings||self.hotkey.is_none()||self.hotkey_pending||self.record_pending{return;}
+  let mut out=std::io::stdout().lock();
+  match out.write_all(&key.to_le_bytes()).and_then(|_|out.flush()){Ok(())=>self.record_pending=true,Err(_)=>self.error=self.t("Связь с хостом потеряна","Host connection lost").into()}
+ }
  fn read_hotkey_reply(&mut self){
-  if !self.hotkey_pending{return;}
-  if let Some((ok,key))=HOTKEY_RX.get().and_then(|r|r.lock().ok()?.try_recv().ok()){
-   self.hotkey_pending=false;self.hotkey=Some(key);
-   if ok{self.notice=self.t("Сочетание сохранено","Shortcut saved").into();}
-   else{self.error=self.t("Сочетание занято или не удалось сохранить настройку","Shortcut unavailable or settings write failed").into();}
+  if let Some((tag,key))=HOTKEY_RX.get().and_then(|r|r.lock().ok()?.try_recv().ok()){
+   if tag<=1{
+    self.hotkey_pending=false;self.hotkey=Some(key);
+    if tag==1{self.notice=self.t("Сочетание сохранено","Shortcut saved").into();}
+    else{self.error=self.t("Сочетание занято или не удалось сохранить настройку","Shortcut unavailable or settings write failed").into();}
+   }else if tag<=3{
+    self.record_pending=false;self.recording=key&1!=0;self.record_fault=key&2!=0;
+    if tag==2{self.error=self.t("Не удалось включить запись. Проверьте настройки приватности.","Cannot start recording. Check privacy settings.").into();}
+   }
   }
  }
  fn copy(&mut self,plain:bool){
@@ -120,12 +129,12 @@ impl App{
   match m{
    Message::Query(q)=>{self.query=q.chars().take(256).collect();self.reload();},Message::Filter(f)=>{self.filter=f;self.reload();},Message::Select(id)=>self.select(Some(id)),
    Message::Page(d)=>{self.page=(self.page as i32+d).clamp(0,self.pages() as i32-1) as usize;self.load_page();},
-   Message::Theme=>{self.dark=!self.dark;self.dirty=true;self.persist();},Message::Refresh=>self.refresh_preserving(),
+   Message::Theme=>{self.dark=!self.dark;self.dirty=true;self.persist();},Message::Refresh=>{self.refresh_preserving();if self.settings{self.recording_request(0x102);}},
    Message::Flag(k,a,v)=>{self.confirm=None;self.modify(k,a,v);},
    Message::Ask(c)=>self.confirm=Some(c),Message::Cancel=>self.confirm=None,
    Message::Apply=>{if let Some(c)=self.confirm.take(){match c{Confirm::Delete(k)=>self.modify(k,2,false),Confirm::Clear(all)=>self.modify([0;32],if all{4}else{3},false)}}},
    Message::Format(f)=>self.choose(f),Message::TogglePreview=>{self.show_preview=!self.show_preview;self.dirty=true;self.persist();self.load_page();},
-   Message::Tick=>{self.persist();self.read_hotkey_reply();if self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}},
+   Message::Tick=>{self.persist();if self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}self.read_hotkey_reply();},
    Message::Resized(s)=>{if (340.0..=2400.0).contains(&s.width)&&(300.0..=1600.0).contains(&s.height)&&(self.prefs.width!=s.width||self.prefs.height!=s.height){self.prefs.width=s.width;self.prefs.height=s.height;self.dirty=true;}},
    Message::Move(d)=>{if !self.settings&&self.confirm.is_none()&&!self.rows.is_empty(){let i=self.selected.and_then(|id|self.rows.iter().position(|r|r.id==id)).unwrap_or(0);let next=(i as i32+d).clamp(0,self.rows.len() as i32-1) as usize;if next/PAGE!=self.page{self.page=next/PAGE;self.load_page();}self.select(Some(self.rows[next].id));}},
    Message::FocusSearch=>{if !self.settings{return iced::widget::text_input::focus(search_id());}},
@@ -136,6 +145,7 @@ impl App{
    Message::ConfirmEnter=>{if self.confirm.is_some(){return self.update(Message::Apply);}},
    Message::Escape=>{if self.confirm.is_some(){self.confirm=None;}else{return self.update(Message::Close);}},
    Message::Shortcut(n)=>{if self.settings{if let Some(key)=HOTKEYS.get(n as usize){self.set_hotkey(*key);}}},
+   Message::Recording(on)=>{self.error.clear();self.recording_request(if on{0x100}else{0x101});},
    Message::Copy(plain)=>self.copy(plain),Message::Export=>self.export(),Message::Hotkey(key)=>self.set_hotkey(key),
    Message::Paste(plain)=>{if self.quick&&self.target.is_some()&&self.paste(plain){self.persist();return iced::window::get_latest().and_then(iced::window::close);}},
    Message::Close=>{self.persist();return iced::window::get_latest().and_then(iced::window::close);},
@@ -161,6 +171,14 @@ impl App{
     let current=names[HOTKEYS.iter().position(|k|*k==key).unwrap_or(0)];
     if self.hotkey_pending{body=body.push(text(self.t("Применение…","Applying…")));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::Hotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])));}
    }else{body=body.push(text(self.t("Настройка недоступна вне тестового стенда","Unavailable outside the test harness")));}
+   if self.hotkey.is_some(){
+    body=body.push(text(if self.record_fault{self.t("Запись остановлена из-за ошибки","Recording stopped on error")}else if self.recording{self.t("Запись включена","Recording on")}else{self.t("Запись выключена","Recording off")}));
+    let change=if self.recording{false}else{true};
+    body=body.push(button(if change{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")}else{self.t("Приостановить запись","Pause recording")}).on_press_maybe((!self.record_pending&&!self.hotkey_pending).then_some(Message::Recording(change))));
+    let exclusions=storage::privacy::Policy::load(&self.path).map(|p|p.exclusions.join(", ")).unwrap_or_else(|_|self.t("Ошибка настроек приватности","Invalid privacy settings").into());
+    body=body.push(text(format!("{}: {}",self.t("Дополнительные исключения","Additional exclusions"),exclusions)).size(13));
+    body=body.push(text(self.t("Парольные менеджеры и приватные форматы исключаются автоматически.","Password managers and privacy-marked formats are excluded automatically.")).size(12));
+   }
    body=body.push(text(self.t("Ctrl+1–5 — выбор сочетания","Ctrl+1–5 — select shortcut")).size(12)).push(text(&self.notice)).push(text(&self.error));
    return container(body).padding(20).width(Length::Fill).height(Length::Fill).into();
   }
@@ -215,7 +233,7 @@ fn main()->iced::Result{
  if std::env::var_os("APPSHELF_LAB_HOTKEY_UI").is_some(){
   let (tx,rx)=mpsc::channel();let _=HOTKEY_RX.set(Mutex::new(rx));
   std::thread::spawn(move||{let mut input=std::io::stdin().lock();let mut b=[0u8;8];while input.read_exact(&mut b).is_ok(){
-   let ok=u32::from_le_bytes(b[..4].try_into().unwrap())==1;let key=u32::from_le_bytes(b[4..].try_into().unwrap());if tx.send((ok,key)).is_err(){break;}
+   let ok=u32::from_le_bytes(b[..4].try_into().unwrap());let key=u32::from_le_bytes(b[4..].try_into().unwrap());if tx.send((ok,key)).is_err(){break;}
   }std::process::exit(0);});
  }else{std::thread::spawn(||{let mut input=std::io::stdin().lock();let mut b=[0u8;1];let _=input.read(&mut b);std::process::exit(0);});}
  let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let prefs=preferences(&path,settings,quick);

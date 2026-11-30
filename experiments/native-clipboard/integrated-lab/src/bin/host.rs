@@ -23,6 +23,8 @@ type Hwnd = *mut c_void;
  fn RegisterHotKey(h:Hwnd,id:i32,modifiers:u32,key:u32)->i32;
  fn UnregisterHotKey(h:Hwnd,id:i32)->i32;
  fn AddClipboardFormatListener(h:Hwnd)->i32;
+ fn SetTimer(h:Hwnd,id:usize,ms:u32,callback:usize)->usize;
+ fn KillTimer(h:Hwnd,id:usize)->i32;
  fn RemoveClipboardFormatListener(h:Hwnd)->i32;
  fn DestroyWindow(h:Hwnd)->i32;
  fn GetMessageW(m:*mut Msg,h:Hwnd,min:u32,max:u32)->i32;
@@ -106,6 +108,7 @@ impl Session {
    "labVerifyRestore"=>Action::VerifyRestore,
    "labPaste"=>Action::Paste,
    "labRecord"=>Action::Record,
+   "labPrivacy"=>Action::Privacy,
    "labStop"=>Action::Stop,
    "labCount"=>Action::Count,
    "labInspect"=>Action::Inspect,
@@ -119,7 +122,7 @@ impl Session {
   Some((json!({"apiVersion":1,"id":id,"ok":true}),action))
  }
 }
-enum Action{None,Shutdown,History,Settings,Quick,Hotkey,Restore,VerifyRestore,Paste,Record,Stop,Count,Inspect,Verify,VerifyFormats,VerifyGeneral,Seed,Status}
+enum Action{None,Shutdown,History,Settings,Quick,Hotkey,Restore,VerifyRestore,Paste,Record,Privacy,Stop,Count,Inspect,Verify,VerifyFormats,VerifyGeneral,Seed,Status}
 struct WindowSearch<'a>{pid:u32,hwnd:Hwnd,prefix:&'a str}
 extern "system" fn find_window(h:Hwnd,l:isize)->i32{unsafe{
  let search=&mut *(l as *mut WindowSearch<'_>);let mut pid=0;GetWindowThreadProcessId(h,&mut pid);
@@ -139,7 +142,7 @@ fn restore(pid:u32,prefix:&str)->Result<(),String>{unsafe{
   thread::sleep(Duration::from_millis(25));
  }
 }}
-struct UiContext<'a>{dispatcher:usize,tx:&'a mpsc::Sender<(u32,u32)>,hotkey:u32,settings_enabled:bool,target:Option<storage::restore::PasteTarget>}
+struct UiContext<'a>{dispatcher:usize,tx:&'a mpsc::Sender<(u32,u32)>,hotkey:u32,settings_enabled:bool,target:Option<storage::restore::PasteTarget>,recording:bool}
 fn apply_hotkey(dispatcher:Hwnd,path:&Path,key:u32,hotkey:&mut u32,hotkey_id:&mut i32)->(bool,i32){unsafe{
  if !matches!(key,0|0x56|0x42|0x4a|0x48){return (false,0);}
  if key==*hotkey{return (true,0);}
@@ -164,7 +167,7 @@ impl UiChild{
    .arg(if en{"--en"}else{"--ru"}).arg(match mode{1=>"--settings",2=>"--quick",_=>"--history"})
    .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).creation_flags(0x08000000);
   if mode==2{if let Some(t)=ctx.target{cmd.env("APPSHELF_LAB_PASTE_TARGET",serde_json::to_string(&t).map_err(|_|"Target encoding")?);}}
-  if mode==1&&ctx.settings_enabled{cmd.env("APPSHELF_LAB_HOTKEY_UI",ctx.hotkey.to_string()).stdout(Stdio::piped());}
+  if mode==1&&ctx.settings_enabled{cmd.env("APPSHELF_LAB_HOTKEY_UI",ctx.hotkey.to_string()).env("APPSHELF_LAB_RECORDING",if ctx.recording{"1"}else{"0"}).stdout(Stdio::piped());}
   let mut child=cmd.spawn().map_err(|_|"UI spawn")?;let pid=child.id();
   if let Some(mut out)=child.stdout.take(){
    let tx=ctx.tx.clone();let dispatcher=ctx.dispatcher;
@@ -175,9 +178,9 @@ impl UiChild{
   }
   self.0=Some(child);Ok(pid)
  }
- fn hotkey_reply(&mut self,accepted:bool,key:u32){
+ fn reply(&mut self,tag:u32,key:u32){
   if let Some(input)=self.0.as_mut().and_then(|c|c.stdin.as_mut()){
-   let mut b=[0u8;8];b[..4].copy_from_slice(&(accepted as u32).to_le_bytes());b[4..].copy_from_slice(&key.to_le_bytes());let _=input.write_all(&b).and_then(|_|input.flush());
+   let mut b=[0u8;8];b[..4].copy_from_slice(&tag.to_le_bytes());b[4..].copy_from_slice(&key.to_le_bytes());let _=input.write_all(&b).and_then(|_|input.flush());
   }
  }
 }
@@ -188,6 +191,23 @@ impl Drop for UiChild{fn drop(&mut self){
  }
 }}
 fn lab_path(path:&Path)->bool{storage::lab_data_path(path)}
+fn stop_recording(dispatcher:Hwnd,recording:&mut bool){unsafe{
+ if *recording{RemoveClipboardFormatListener(dispatcher);*recording=false;}
+}}
+fn start_recording(dispatcher:Hwnd,path:&Path,store:&mut Option<Store>,policy:&mut storage::privacy::Policy,recording:&mut bool,last_sequence:&mut u32,capture_error:&mut bool)->Result<(),String>{unsafe{
+ if *recording{return Ok(());}
+ *policy=storage::privacy::Policy::load(path)?;
+ if store.is_none(){
+  std::fs::create_dir_all(path.parent().ok_or("path")?).map_err(|_|"directory")?;
+  if path.exists(){return Err("existing lab database rejected".into());}
+  *store=Some(Store::open(path.to_str().ok_or("path")?)?);
+ }
+ store.as_mut().ok_or("No database")?.maintain()?;
+ if SetTimer(dispatcher,0x4141,3_600_000,0)==0{return Err("Maintenance timer failed".into());}
+ *last_sequence=storage::clipboard_sequence();
+ if AddClipboardFormatListener(dispatcher)==0{return Err("listener".into());}
+ *recording=true;*capture_error=false;Ok(())
+}}
 fn main(){
  if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||std::env::var("RUNNER_OS").as_deref()!=Ok("Windows"){std::process::exit(2);}
  unsafe{
@@ -210,21 +230,33 @@ fn main(){
   let owner=std::env::var("APPSHELF_LAB_OWNER").ok().and_then(|s|s.parse::<u32>().ok()).filter(|p|*p>0);
   let general=std::env::var("APPSHELF_LAB_GENERAL").as_deref()==Ok("1");
   let mut hotkey=0u32;let mut hotkey_id=0x41i32;
-  let mut recording=false;let mut capture_error=false;let mut store:Option<Store>=None;let mut last_sequence=storage::clipboard_sequence();
+  let mut policy=storage::privacy::Policy::default();let mut recording=false;let mut capture_error=false;let mut store:Option<Store>=None;let mut last_sequence=storage::clipboard_sequence();
   let mut msg:Msg=std::mem::zeroed();
   loop{
    if GetMessageW(&mut msg,null_mut(),0,0)<=0{break;}
    if msg.message==0x0312&&msg.hwnd==dispatcher&&hotkey!=0&&msg.wparam==hotkey_id as usize{
     let modifiers=(msg.lparam as u32)&0xffff;let key=(msg.lparam as u32)>>16;
-    if modifiers==6&&key==hotkey{if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){let target=storage::restore::snapshot_target();let _=quick.show(path,session.en,2,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:false,target});}}
+    if modifiers==6&&key==hotkey{if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){let target=storage::restore::snapshot_target();let _=quick.show(path,session.en,2,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:false,target,recording});}}
     continue;
    }
    if msg.message==UI_HOTKEY&&msg.hwnd==dispatcher{
     if let Ok((pid,key))=ui_rx.try_recv(){
      if owner.is_some()&&session.started&&settings.pid().ok()==Some(pid){
-      if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){let (ok,_)=apply_hotkey(dispatcher,path,key,&mut hotkey,&mut hotkey_id);settings.hotkey_reply(ok,hotkey);}
+      if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){
+       if matches!(key,0x100|0x101|0x102){
+        let ok=match key{
+         0x100=>start_recording(dispatcher,path,&mut store,&mut policy,&mut recording,&mut last_sequence,&mut capture_error).is_ok(),
+         0x101=>{stop_recording(dispatcher,&mut recording);true},_=>true
+        };
+        settings.reply(if ok{3}else{2},(recording as u32)|((capture_error as u32)<<1));
+       }else{let (ok,_)=apply_hotkey(dispatcher,path,key,&mut hotkey,&mut hotkey_id);settings.reply(ok as u32,hotkey);}
+      }
      }
     }
+    continue;
+   }
+   if msg.message==0x0113&&msg.hwnd==dispatcher&&msg.wparam==0x4141{
+    if let Some(s)=store.as_mut(){if s.maintain().is_err(){stop_recording(dispatcher,&mut recording);capture_error=true;}}
     continue;
    }
    if msg.message==0x031d && msg.hwnd==dispatcher && recording{
@@ -234,7 +266,7 @@ fn main(){
      if let (Some(s),Some(pid))=(&mut store,owner){
       // Bounded retry only for a busy clipboard; never process a different sequence.
       for attempt in 0..5{
-       match storage::capture(dispatcher,pid,seq,s,general){
+       match storage::capture(dispatcher,pid,seq,s,general,&policy){
         Ok(false)=>break,
         Ok(true)=>{if attempt<4{thread::sleep(Duration::from_millis(20));}},
         Err(_)=>{RemoveClipboardFormatListener(dispatcher);recording=false;capture_error=true;break;}
@@ -255,7 +287,7 @@ fn main(){
      },
      Action::History|Action::Settings|Action::Quick=>{
       if !lab_path(path){return Err("invalid lab path".into());}
-      let ctx=UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:owner.is_some()&&session.started,target:None};
+      let ctx=UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:owner.is_some()&&session.started,target:None,recording};
       let pid=match action{Action::History=>history.show(path,session.en,0,ctx)?,Action::Settings=>settings.show(path,session.en,1,ctx)?,_=>quick.show(path,session.en,2,ctx)?};
       response["uiPid"]=json!(pid);
      },
@@ -279,14 +311,17 @@ fn main(){
      },
      Action::Record=>{
       if !session.started||owner.is_none()||!lab_path(path){return Err("synthetic opt-in unavailable".into());}
-      if store.is_none(){
-       std::fs::create_dir_all(path.parent().ok_or("path")?).map_err(|_|"directory")?;
-       if path.exists(){return Err("existing lab database rejected".into());}
-       store=Some(Store::open(path.to_str().ok_or("path")?)?);
-      }
-      if !recording{last_sequence=storage::clipboard_sequence();if AddClipboardFormatListener(dispatcher)==0{return Err("listener".into());}recording=true;capture_error=false;}
+      start_recording(dispatcher,path,&mut store,&mut policy,&mut recording,&mut last_sequence,&mut capture_error)?;
      },
-     Action::Stop=>{if recording{RemoveClipboardFormatListener(dispatcher);recording=false;}},
+     Action::Privacy=>{
+      if !session.started||owner.is_none()||!lab_path(path){return Err("Test privacy unavailable".into());}
+      let extra=m.get("exclusions").and_then(Value::as_array).ok_or("Missing exclusions")?;
+      if extra.len()>24{return Err("Too many exclusions".into());}
+      let names=extra.iter().map(|v|v.as_str().map(str::to_string).ok_or("Invalid executable name")).collect::<Result<Vec<_>,_>>()?;
+      let next=storage::privacy::Policy::checked(names)?;
+      next.save(path)?;policy=next;last_sequence=storage::clipboard_sequence();
+     },
+     Action::Stop=>{stop_recording(dispatcher,&mut recording);},
      Action::Count=>{response["count"]=json!(store.as_ref().map(|s|s.count()).transpose()?.unwrap_or(0));},
      Action::Inspect=>{
       if owner.is_none()||!session.started||!lab_path(path){return Err("Test inspection unavailable".into());}
@@ -304,7 +339,7 @@ fn main(){
    if let Err(e)=result{response["ok"]=json!(false);response["error"]=json!(e);}
    if write_frame(&mut output,&response).is_err()||matches!(action,Action::Shutdown){break;}
   }
-  if recording{RemoveClipboardFormatListener(dispatcher);}if hotkey!=0{UnregisterHotKey(dispatcher,hotkey_id);}drop(quick);drop(history);drop(settings);drop(store);DestroyWindow(dispatcher);
+  if recording{RemoveClipboardFormatListener(dispatcher);}if hotkey!=0{UnregisterHotKey(dispatcher,hotkey_id);}KillTimer(dispatcher,0x4141);drop(quick);drop(history);drop(settings);drop(store);DestroyWindow(dispatcher);
  }
 }
 #[cfg(test)] mod tests{

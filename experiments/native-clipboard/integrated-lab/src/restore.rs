@@ -37,6 +37,8 @@ fn formats(parts:&[Part],plain:bool)->Option<Vec<(u32,Vec<u8>)>>{
  if out.is_empty(){return None;}
  // Mark every restored snapshot so monitors that honor privacy markers ignore it.
  out.insert(0,(registered("ExcludeClipboardContentFromMonitorProcessing")?,vec![1,0,0,0]));
+ out.insert(1,(registered("CanIncludeInClipboardHistory")?,vec![0;4]));
+ out.insert(2,(registered("CanUploadToCloudClipboard")?,vec![0;4]));
  Some(out)
 }
 fn test_owner()->Option<u32>{if !super::allowed(){return None;}std::env::var("APPSHELF_LAB_OWNER").ok()?.parse::<u32>().ok().filter(|p|*p!=0)}
