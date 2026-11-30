@@ -1,6 +1,6 @@
 # ClipboardPlugin — план развития
 
-Актуализировано 29.11.2026. Самостоятельный публичный плагин AppShelf. Целевая первая версия 1.0.0; согласованные этапы, требования к приватности, PIN, хранению и приёмке описаны в [плане ClipboardPlugin в roadmap AppShelf](https://github.com/mishakov1c/app_shelf/blob/main/ROADMAP.md#clipboardplugin--согласованный-план-29112026). Этот файл содержит самостоятельные дополнения к нему. Номер версии и начало реализации каждого следующего пункта согласовать отдельно.
+Актуализировано 30.11.2026. Самостоятельный публичный плагин AppShelf. Целевая первая версия 1.0.0; согласованные этапы, требования к приватности, PIN, хранению и приёмке описаны в [плане ClipboardPlugin в roadmap AppShelf](https://github.com/mishakov1c/app_shelf/blob/main/ROADMAP.md#clipboardplugin--согласованный-план-29112026). Этот файл содержит самостоятельные дополнения к нему. Номер версии и начало реализации каждого следующего пункта согласовать отдельно.
 
 ## Единый стандарт отображаемых названий (29.11.2026)
 
@@ -12,6 +12,8 @@
 - [x] History manager, search, filters, preview, pin/favorite, dark UI, recording control, retention and 5000-row synthetic stress tests accepted for development progression; PR #2 merged. Manual workstation acceptance not performed.
 - [ ] GitHub Releases preview distribution and update through AppShelf; publish only after explicitly requested release commit and passing CI. Verify actual 0.3.0 → 0.4.0 update with preserved history before accepting 0.4.0. No stable release yet.
 
-## 0.4.0 next development stage
+## 0.4.0 Rust development stage
 
 - [ ] Compact quick-access window, configurable global Ctrl+Shift+V, conflict reporting, explicit selected-record paste with foreground validation and manual fallback on Windows restrictions. Suppress own writes; test supported formats and privacy. No PIN/encryption until the corresponding planned stages.
+
+- [ ] Canonical Rust replacement: use the same plugin ID and numeric GitHub release tags. No migration from C# (no users) or experimental Rust; do not delete legacy data. Validate release selection and isolated install, then manual workstation acceptance. Fix capture retries for changed sequence and delayed rendering; retain privacy checks and English/Russian inherited from AppShelf. Automatic paste remains disabled until separate acceptance.

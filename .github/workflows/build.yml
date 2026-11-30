@@ -1,145 +1,203 @@
-name: Build development plugin
+name: ClipboardPlugin Rust build and acceptance
 on:
   push:
+    branches: ['experiment/native-clipboard-benchmark', 'main']
+    paths:
+      - 'rust/**'
+      - 'plugin.json'
+      - 'Build.ps1'
+      - 'LICENSE'
+      - '.github/workflows/build.yml'
   pull_request:
+    branches: ['main']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  windows:
+  integrated:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/experiment/native-clipboard-benchmark' || github.ref == 'refs/heads/main'
     runs-on: windows-latest
-    timeout-minutes: 22
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
-      - name: Checkout pinned AppShelf API v1
-        uses: actions/checkout@v5
+          persist-credentials: false
+      - uses: actions/checkout@v5
         with:
           repository: mishakov1c/app_shelf
           ref: ea7bd499a08ca3f9cfebed2c66d7d5c27c9c00d5
           path: host
           persist-credentials: false
-      - name: Synthetic SQLite and privacy tests
-        shell: powershell
-        run: dotnet run --project tests/HistoryTests/HistoryTests.csproj -c Release
-      - name: Build package
-        id: package
-        shell: powershell
-        run: .\Build.ps1
-      - name: Protocol smoke test (no clipboard capture)
-        id: unpack
-        timeout-minutes: 2
-        shell: powershell
-        run: |
-          $archive = 'artifacts/ClipboardPlugin-0.3.0.asplugin'
-          Copy-Item $archive "$env:RUNNER_TEMP\clipboard-test.zip"
-          Expand-Archive "$env:RUNNER_TEMP\clipboard-test.zip" "$env:RUNNER_TEMP\clipboard-test"
-          .\tests\ProtocolSmoke.ps1 -Exe "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" -Utf8ParentInput
-      - name: Isolated installation, windows, RU/EN and host lifecycle
-        timeout-minutes: 3
-        shell: powershell
-        run: powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests\HostRuntime.ps1 -HostSourceDirectory host
-      - name: Active clipboard capture in isolated hosted desktop
-        timeout-minutes: 5
+      - name: Build separate host and Iced UI
         shell: pwsh
         run: |
-          dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\clipboard-capture-report"
-          if ($LASTEXITCODE -ne 0) { throw "Desktop capture acceptance failed" }
-      - name: Stress 5000 entries, retention, search and rapid image selection
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.unpack.outcome == 'success' }}
-        timeout-minutes: 5
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed' }
+          rustc +stable --version
+          cargo +stable test --release --lib -- --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Storage acceptance failed' }
+          cargo +stable test --release --bin clipboard_integrated_host
+          if ($LASTEXITCODE -ne 0) { throw 'Host unit tests failed' }
+          cargo +stable build --release --locked --bin clipboard_integrated_host
+          if ($LASTEXITCODE -ne 0) { throw 'Host build failed' }
+          cargo +stable build --release --locked --features ui --bin clipboard_integrated_ui
+          if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
+          cargo +stable test --release --locked --features ui --bin clipboard_integrated_ui -- --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Manager state acceptance failed' }
+          Get-Item target/release/clipboard_integrated_*.exe | Select-Object Name,Length | Format-Table
+      - name: Framed protocol regression
+        shell: powershell
+        run: .\ProtocolSmoke.ps1 -Exe target/release/clipboard_integrated_host.exe -Utf8ParentInput
+      - name: Actual AppShelf install and child lifecycle
+        id: lifecycle
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $package=Join-Path $env:RUNNER_TEMP 'iced-lab.asplugin'
+          $zip=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
+          try {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path plugin.json).Path,'plugin.json')
+            foreach($name in @('clipboard_integrated_host.exe','clipboard_integrated_ui.exe')){
+              [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Resolve-Path "target/release/$name").Path,"bin/$name")
+            }
+          } finally {$zip.Dispose()}
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File HostRuntime.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package
+          if($LASTEXITCODE -ne 0){throw 'AppShelf host lifecycle failed'}
+      - name: Extended native clipboard format acceptance
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
         shell: pwsh
         run: |
-          dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" "$env:RUNNER_TEMP\clipboard-stress" --stress
-          if ($LASTEXITCODE -ne 0) { throw "Desktop stress acceptance failed" }
-      - name: Checkout previous tested manager for matched benchmark
-        id: baseline
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.unpack.outcome == 'success' }}
-        uses: actions/checkout@v5
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/formats" -FormatsOnly
+          if($LASTEXITCODE -ne 0){throw 'Extended formats acceptance failed'}
+      - name: General synthetic snapshot acceptance
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/general" -GeneralOnly
+          if($LASTEXITCODE -ne 0){throw 'General snapshot acceptance failed'}
+      - name: Quick window and native hotkey acceptance
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/quick" -QuickOnly
+          if($LASTEXITCODE -ne 0){throw 'Quick access acceptance failed'}
+      - name: Native restore and isolated EDIT paste
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/restore" -RestoreOnly
+          if($LASTEXITCODE -ne 0){throw 'Native restore acceptance failed'}
+      - name: Actual manager and settings keyboard acceptance
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/manager" -ManagerOnly
+          if($LASTEXITCODE -ne 0){throw 'Manager and settings acceptance failed'}
+      - name: Privacy exclusions and session consent
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/privacy" -PrivacyOnly
+          if($LASTEXITCODE -ne 0){throw 'Privacy acceptance failed'}
+      - name: Integrated capture and process-tree resource workload
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report"
+          if($LASTEXITCODE -ne 0){throw 'Integrated capture failed'}
+      - name: Build separate release candidate
+        if: success()
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE/Build.ps1"
+          if($LASTEXITCODE -ne 0){throw 'Canonical build failed'}
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/production/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/candidate" -CandidateOnly
+          if($LASTEXITCODE -ne 0){throw 'Canonical acceptance failed'}
+          $package=Join-Path $env:GITHUB_WORKSPACE 'artifacts/ClipboardPlugin-0.4.0.asplugin'
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File HostRuntime.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package -Candidate
+          if($LASTEXITCODE -ne 0){throw 'Canonical AppShelf lifecycle failed'}
+          powershell -NoProfile -ExecutionPolicy Bypass -File UpdateFeed.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package
+          if($LASTEXITCODE -ne 0){throw 'Actual AppShelf update selection failed'}
+          $releaseDir=Join-Path $env:RUNNER_TEMP 'rust-preview-release'
+          New-Item -ItemType Directory -Path $releaseDir | Out-Null
+          $name='ClipboardPlugin-0.4.0.asplugin'
+          $dest=Join-Path $releaseDir $name
+          Copy-Item -LiteralPath $package -Destination $dest
+          $hash=(Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
+          if($hash -ne (Get-FileHash -Algorithm SHA256 $package).Hash.ToLowerInvariant()){throw 'Tested package copy differs'}
+          "$hash  $name" | Set-Content -Encoding ascii (Join-Path $releaseDir 'SHA256SUMS.txt')
+          Copy-Item RELEASE-NOTES-0.4.0.md (Join-Path $releaseDir 'RELEASE-NOTES.md')
+          Write-Host "Tested candidate SHA256: $hash"
+      - name: Preserve tested preview package
+        uses: actions/upload-artifact@v4
         with:
-          ref: 89840aadb7442c5405430f7b523dcb0c483fd0f6
-          path: benchmark-baseline
-          persist-credentials: false
-      - name: Compare matched idle states on the same runner
-        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          & powershell -NoProfile -ExecutionPolicy Bypass -File benchmark-baseline/Build.ps1
-          if ($LASTEXITCODE -ne 0) { throw "Baseline build failed" }
-          Copy-Item benchmark-baseline/artifacts/ClipboardPlugin-0.3.0.asplugin "$env:RUNNER_TEMP\clipboard-baseline.zip"
-          Expand-Archive "$env:RUNNER_TEMP\clipboard-baseline.zip" "$env:RUNNER_TEMP\clipboard-baseline"
-          foreach ($variant in @('baseline','candidate')) {
-            $plugin = if ($variant -eq 'baseline') { "$env:RUNNER_TEMP\clipboard-baseline\bin\ClipboardPlugin.exe" } else { "$env:RUNNER_TEMP\clipboard-test\bin\ClipboardPlugin.exe" }
-            Write-Host "BENCHMARK $variant"
-            dotnet run --project tests/DesktopCaptureTests/DesktopCaptureTests.csproj -c Release -- $plugin "$env:RUNNER_TEMP\clipboard-benchmark-$variant" --benchmark
-            if ($LASTEXITCODE -ne 0) { throw "Benchmark failed: $variant" }
-          }
+          name: clipboard-rust-0.4.0
+          path: ${{ runner.temp }}/rust-preview-release/
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: clipboard-capture-report
-          path: |
-            ${{ runner.temp }}/clipboard-capture-report/capture-report.json
-            ${{ runner.temp }}/clipboard-capture-report/history-manager.png
-            ${{ runner.temp }}/clipboard-capture-report/settings-window.png
-            ${{ runner.temp }}/clipboard-stress/capture-report.json
-            ${{ runner.temp }}/clipboard-benchmark-baseline/capture-report.json
-            ${{ runner.temp }}/clipboard-benchmark-candidate/capture-report.json
+          name: integrated-lab-report
+          path: ${{ runner.temp }}/integrated-report/
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
-        with:
-          name: clipboard-development-package
-          path: artifacts/*.asplugin
-          if-no-files-found: error
 
-  publish-release:
-    needs: windows
-    if: >-
-      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release-preview: ClipboardPlugin ') }}
-    runs-on: windows-latest
+  publish-rust-040:
+    # Publish only an explicitly accepted main-branch promotion; no branch previews.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Promote Rust ClipboardPlugin 0.4.0 after acceptance'
+    needs: integrated
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
+    concurrency:
+      group: clipboard-rust-040-publication
+      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: clipboard-development-package
-          path: release-package
-      - name: Publish explicitly approved preview
-        shell: pwsh
+          name: clipboard-rust-0.4.0
+          path: release
+      - name: Verify and publish only the tested candidate
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_COMMIT: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.4.0
         run: |
-          $subject = ($env:RELEASE_COMMIT -split '\r?\n')[0].Trim()
-          $match = [regex]::Match($subject, '^release-preview: ClipboardPlugin ((?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4}))$')
-          if (-not $match.Success) { throw 'Invalid release commit subject.' }
-          $version = $match.Groups[1].Value
-          $manifest = Get-Content plugin.json -Raw | ConvertFrom-Json
-          if ($manifest.version -cne $version -or $manifest.id -cne 'mishakov1c.clipboard') { throw 'Release and manifest differ.' }
-          $asset = Join-Path 'release-package' ('ClipboardPlugin-' + $version + '.asplugin')
-          if ((Get-Item -LiteralPath $asset -ErrorAction Stop).Length -le 0) { throw 'Empty package.' }
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $asset).Path)
-          try {
-            $entry = $archive.GetEntry('plugin.json')
-            if ($null -eq $entry) { throw 'Manifest missing in package.' }
-            $reader = [IO.StreamReader]::new($entry.Open())
-            try { $packed = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($packed.id -cne $manifest.id -or $packed.version -cne $version -or $packed.apiVersion -ne 1 -or $packed.update.repository -cne 'mishakov1c/app_shelf_clipboard') { throw 'Packaged manifest mismatch.' }
-          } finally { $archive.Dispose() }
-          $notes = @(
-            'Development preview; not a stable release. Requires AppShelf 2.26.0 and .NET 8 Desktop Runtime x64.',
-            '',
-            'Recording is explicitly opt-in per process. History is not encrypted; PIN, quick window and paste are not available in 0.3.0. Use synthetic data only.',
-            'Schema v2 migration is transactional; downgrading to 0.2.0 requires a compatible backup.',
-            'Install or update via AppShelf plugin manager with prereleases enabled, or download the .asplugin asset.',
-            'Windows CI, capture/UI acceptance and synthetic stress tests passed. Raw DIB capture remains independently unverified.'
-          ) -join [Environment]::NewLine
-          gh release create "v$version" "$asset" --prerelease --latest=false --target "$env:GITHUB_SHA" --title "ClipboardPlugin $version (preview)" --notes "$notes"
-          if ($LASTEXITCODE -ne 0) { throw 'Preview publication failed.' }
+          set -euo pipefail
+          cd release
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 3
+          sha256sum --strict -c SHA256SUMS.txt
+          python3 - <<'PY'
+          import json, zipfile
+          with zipfile.ZipFile("ClipboardPlugin-0.4.0.asplugin") as z:
+              assert sorted(z.namelist()) == sorted(["plugin.json", "bin/clipboard_integrated_host.exe", "bin/clipboard_integrated_ui.exe", "bin/LICENSE.txt"])
+              assert z.testzip() is None
+              m = json.loads(z.read("plugin.json"))
+              assert m["id"] == "mishakov1c.clipboard"
+              assert m["version"] == "0.4.0" and m["apiVersion"] == 1
+              assert m["entryPoint"] == "bin/clipboard_integrated_host.exe"
+              assert not m.get("backupFiles")
+              assert m["update"] == {"provider":"github","repository":"mishakov1c/app_shelf_clipboard"}
+          PY
+          # Refuse to replace any existing release or tag, including a draft.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$existing"; then echo "Release already exists"; exit 1; fi
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then echo "Tag already exists"; exit 1; fi
+          printf '\nSource commit: %s\n\nCI: https://github.com/%s/actions/runs/%s\n' "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> RELEASE-NOTES.md
+          gh release create "$TAG" ClipboardPlugin-0.4.0.asplugin SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+            --title "ClipboardPlugin 0.4.0 — Rust" --notes-file RELEASE-NOTES.md
+          mkdir verify
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verify
+          cmp SHA256SUMS.txt verify/SHA256SUMS.txt
+          (cd verify && sha256sum --strict -c SHA256SUMS.txt)
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)
+          test "$sha" = "$GITHUB_SHA"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
