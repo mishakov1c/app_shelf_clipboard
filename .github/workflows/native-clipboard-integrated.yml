@@ -124,10 +124,81 @@ jobs:
           } finally {$zip.Dispose()}
           powershell -NoProfile -STA -ExecutionPolicy Bypass -File HostRuntime.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package -Candidate
           if($LASTEXITCODE -ne 0){throw 'Candidate AppShelf lifecycle failed'}
-          Get-FileHash -Algorithm SHA256 $package | Format-Table
+          $releaseDir=Join-Path $env:RUNNER_TEMP 'rust-preview-release'
+          New-Item -ItemType Directory -Path $releaseDir | Out-Null
+          $name='ClipboardRustPreview-0.1.0.asplugin'
+          $dest=Join-Path $releaseDir $name
+          Copy-Item -LiteralPath $package -Destination $dest
+          $hash=(Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
+          if($hash -ne (Get-FileHash -Algorithm SHA256 $package).Hash.ToLowerInvariant()){throw 'Tested package copy differs'}
+          "$hash  $name" | Set-Content -Encoding ascii (Join-Path $releaseDir 'SHA256SUMS.txt')
+          Copy-Item RELEASE-NOTES-0.1.0.md (Join-Path $releaseDir 'RELEASE-NOTES.md')
+          Write-Host "Tested candidate SHA256: $hash"
+      - name: Preserve tested preview package
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipboard-rust-preview-0.1.0
+          path: ${{ runner.temp }}/rust-preview-release/
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: integrated-lab-report
           path: ${{ runner.temp }}/integrated-report/
           if-no-files-found: warn
+
+  publish-preview-010:
+    # One explicitly authorized release commit only; no routine publication.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/experiment/native-clipboard-benchmark' && github.event.head_commit.message == 'Publish Clipboard Rust Preview 0.1.0 after acceptance'
+    needs: integrated
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: clipboard-rust-preview-010-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: clipboard-rust-preview-0.1.0
+          path: release
+      - name: Verify and publish only the tested candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: rust-preview-v0.1.0
+        run: |
+          set -euo pipefail
+          cd release
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 3
+          sha256sum --strict -c SHA256SUMS.txt
+          python3 - <<'PY'
+          import json, zipfile
+          with zipfile.ZipFile("ClipboardRustPreview-0.1.0.asplugin") as z:
+              assert sorted(z.namelist()) == sorted(["plugin.json", "bin/clipboard_integrated_host.exe", "bin/clipboard_integrated_ui.exe"])
+              assert z.testzip() is None
+              m = json.loads(z.read("plugin.json"))
+              assert m["id"] == "mishakov1c.clipboard.rustpreview"
+              assert m["version"] == "0.1.0" and m["apiVersion"] == 1
+              assert m["entryPoint"] == "bin/clipboard_integrated_host.exe"
+              assert not m.get("backupFiles")
+          PY
+          # Refuse to replace any existing release or tag, including a draft.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$existing"; then echo "Release already exists"; exit 1; fi
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then echo "Tag already exists"; exit 1; fi
+          printf '\nSource commit: %s\n\nCI: https://github.com/%s/actions/runs/%s\n' "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> RELEASE-NOTES.md
+          gh release create "$TAG" ClipboardRustPreview-0.1.0.asplugin SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+            --title "Clipboard Rust Preview 0.1.0 (experimental)" --notes-file RELEASE-NOTES.md
+          mkdir verify
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verify
+          cmp SHA256SUMS.txt verify/SHA256SUMS.txt
+          (cd verify && sha256sum --strict -c SHA256SUMS.txt)
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)
+          test "$sha" = "$GITHUB_SHA"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
