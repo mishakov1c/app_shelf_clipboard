@@ -142,8 +142,19 @@ jobs:
           New-Item -ItemType Directory -Path "$root\bin" -Force | Out-Null
           Copy-Item experiments/native-clipboard/host-probe/plugin.json "$root\plugin.json"
           Copy-Item experiments/native-clipboard/host-probe/target/release/clipboard_host_probe.exe "$root\bin\clipboard_host_probe.exe"
+          Add-Type -AssemblyName System.IO.Compression
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $package = Join-Path $env:RUNNER_TEMP 'rust-host-lab.asplugin'
-          [IO.Compression.ZipFile]::CreateFromDirectory($root,$package)
+          $zip = [IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
+          try {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,"$root\plugin.json",'plugin.json')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,"$root\bin\clipboard_host_probe.exe",'bin/clipboard_host_probe.exe')
+          } finally { $zip.Dispose() }
+          $zip = [IO.Compression.ZipFile]::OpenRead($package)
+          try {
+            $names = @($zip.Entries | ForEach-Object { $_.FullName })
+            if ($names.Count -ne 2 -or 'plugin.json' -cnotin $names -or 'bin/clipboard_host_probe.exe' -cnotin $names) { throw 'Invalid lab package layout' }
+            Write-Host ('Lab package entries: ' + ($names -join ', '))
+          } finally { $zip.Dispose() }
           powershell -NoProfile -STA -ExecutionPolicy Bypass -File experiments/native-clipboard/host-probe/HostRuntime.ps1 -HostSourceDirectory host -Package $package
           if ($LASTEXITCODE -ne 0) { throw 'Host runtime integration failed' }
