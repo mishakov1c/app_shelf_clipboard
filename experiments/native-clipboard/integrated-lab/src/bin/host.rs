@@ -108,6 +108,7 @@ impl Session {
    "labRecord"=>Action::Record,
    "labStop"=>Action::Stop,
    "labCount"=>Action::Count,
+   "labInspect"=>Action::Inspect,
    "labVerify"=>Action::Verify,
    "labVerifyFormats"=>Action::VerifyFormats,
    "labVerifyGeneral"=>Action::VerifyGeneral,
@@ -118,7 +119,7 @@ impl Session {
   Some((json!({"apiVersion":1,"id":id,"ok":true}),action))
  }
 }
-enum Action{None,Shutdown,History,Settings,Quick,Hotkey,Restore,VerifyRestore,Paste,Record,Stop,Count,Verify,VerifyFormats,VerifyGeneral,Seed,Status}
+enum Action{None,Shutdown,History,Settings,Quick,Hotkey,Restore,VerifyRestore,Paste,Record,Stop,Count,Inspect,Verify,VerifyFormats,VerifyGeneral,Seed,Status}
 struct WindowSearch<'a>{pid:u32,hwnd:Hwnd,prefix:&'a str}
 extern "system" fn find_window(h:Hwnd,l:isize)->i32{unsafe{
  let search=&mut *(l as *mut WindowSearch<'_>);let mut pid=0;GetWindowThreadProcessId(h,&mut pid);
@@ -287,6 +288,11 @@ fn main(){
      },
      Action::Stop=>{if recording{RemoveClipboardFormatListener(dispatcher);recording=false;}},
      Action::Count=>{response["count"]=json!(store.as_ref().map(|s|s.count()).transpose()?.unwrap_or(0));},
+     Action::Inspect=>{
+      if owner.is_none()||!session.started||!lab_path(path){return Err("Test inspection unavailable".into());}
+      let s=store.as_ref().ok_or("No test database")?;let rows=s.rows("",0)?;
+      response["count"]=json!(rows.len());response["pinned"]=json!(rows.iter().filter(|r|r.pinned).count());response["favorite"]=json!(rows.iter().filter(|r|r.favorite).count());
+     },
      Action::Verify=>{store.as_ref().ok_or("no database")?.verify_media()?;},
      Action::VerifyFormats=>{store.as_ref().ok_or("no database")?.verify_formats()?;},
      Action::VerifyGeneral=>{if !general{return Err("General lab mode disabled".into());}store.as_ref().ok_or("no database")?.verify_general()?;},

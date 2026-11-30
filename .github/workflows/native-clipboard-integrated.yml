@@ -40,6 +40,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Host build failed' }
           cargo +stable build --release --locked --features ui --bin clipboard_integrated_ui
           if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
+          cargo +stable test --release --locked --features ui --bin clipboard_integrated_ui -- --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Manager state acceptance failed' }
           Get-Item target/release/clipboard_integrated_*.exe | Select-Object Name,Length | Format-Table
       - name: Framed protocol regression
         shell: powershell
@@ -84,6 +86,12 @@ jobs:
         run: |
           pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/restore" -RestoreOnly
           if($LASTEXITCODE -ne 0){throw 'Native restore acceptance failed'}
+      - name: Actual manager and settings keyboard acceptance
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/manager" -ManagerOnly
+          if($LASTEXITCODE -ne 0){throw 'Manager and settings acceptance failed'}
       - name: Integrated capture and process-tree resource workload
         if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
         shell: pwsh

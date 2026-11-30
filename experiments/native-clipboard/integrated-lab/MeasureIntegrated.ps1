@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly,[switch]$QuickOnly,[switch]$RestoreOnly)
+param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly,[switch]$QuickOnly,[switch]$RestoreOnly,[switch]$ManagerOnly)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Hosted Windows pwsh STA only'}
 Add-Type -AssemblyName System.Windows.Forms
@@ -106,6 +106,7 @@ public static class IntegratedWindow{
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern IntPtr GetFocus();
  [DllImport("user32.dll")] static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
+ public static void Tap(byte key){keybd_event(key,0,0,UIntPtr.Zero);keybd_event(key,0,2,UIntPtr.Zero);}
  public static void Chord(byte key,bool shift){
   keybd_event(0x11,0,0,UIntPtr.Zero);if(shift)keybd_event(0x10,0,0,UIntPtr.Zero);
   keybd_event(key,0,0,UIntPtr.Zero);keybd_event(key,0,2,UIntPtr.Zero);
@@ -224,6 +225,66 @@ try{
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
  [void](Request 'startBackground');WaitCount 0
  if(Test-Path $root){throw 'Data created before opt-in'}
+ if($ManagerOnly){
+  [void](Request 'labRecord');Start-Sleep -Milliseconds 350
+  foreach($v in @('APPSHELF-LAB-ALPHA','APPSHELF-LAB-BETA','APPSHELF-LAB-GAMMA')){$last=[SyntheticClipboard]::Write($hwnd,$v);Start-Sleep -Milliseconds 100}
+  WaitCount 3
+  $u=OpenHistory 3
+  function ActivateUI($proc){
+   $proc.Refresh();if($proc.HasExited){throw 'UI exited early'}
+   [void][IntegratedWindow]::SetForegroundWindow($proc.MainWindowHandle);Start-Sleep -Milliseconds 150
+   if([IntegratedWindow]::GetForegroundWindow() -ne $proc.MainWindowHandle){throw 'UI foreground unavailable'}
+  }
+  function WaitTitle($proc,[int]$count){
+   $sw=[Diagnostics.Stopwatch]::StartNew()
+   do{$proc.Refresh();if($proc.HasExited){throw 'UI exited early'};if($proc.MainWindowTitle -eq "AppShelf — Clipboard ($count)"){return};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 8000)
+   throw "Expected history title count $count, got $($proc.MainWindowTitle)"
+  }
+  function WaitFlags([int]$count,[int]$pins,[int]$favorites){
+   $sw=[Diagnostics.Stopwatch]::StartNew()
+   do{$r=Request 'labInspect';if($r.count -eq $count -and $r.pinned -eq $pins -and $r.favorite -eq $favorites){return};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
+   throw "Manager flags mismatch: count=$($r.count) pinned=$($r.pinned) favorite=$($r.favorite)"
+  }
+  ActivateUI $u
+  [IntegratedWindow]::Chord(0x46,$false);Start-Sleep -Milliseconds 150
+  [Windows.Forms.SendKeys]::SendWait('BETA');WaitTitle $u 1
+  [IntegratedWindow]::Chord(0x50,$false);WaitFlags 3 1 0
+  [IntegratedWindow]::Chord(0x44,$false);WaitFlags 3 1 1
+  [IntegratedWindow]::Chord(0x41,$false);[IntegratedWindow]::Tap(8);WaitTitle $u 3
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-DELTA');WaitCount 4;WaitTitle $u 4
+  ActivateUI $u;[IntegratedWindow]::Chord(0x2E,$false);Start-Sleep -Milliseconds 200;[IntegratedWindow]::Tap(0x1B);WaitFlags 4 1 1
+  [IntegratedWindow]::Chord(0x2E,$false);Start-Sleep -Milliseconds 200;[IntegratedWindow]::Tap(0x0D);WaitFlags 1 1 1;WaitTitle $u 1
+  [IntegratedWindow]::Chord(0x2E,$true);Start-Sleep -Milliseconds 200;[IntegratedWindow]::Tap(0x0D);WaitFlags 0 0 0;WaitTitle $u 0
+  CloseUI $u
+  Record 'actual manager search, pin, favorite, live refresh, cancel, clear unpinned/all' 1 'pass'
+  $settings=Request 'settings';$children.Add([int]$settings.uiPid);$s=WaitWindow $settings.uiPid 'ClipboardPlugin — Settings'
+  $reserveId=0x6671
+  if(-not [IntegratedWindow]::RegisterHotKey($hwnd,$reserveId,0x4006,0x4A)){throw 'Cannot reserve settings test shortcut'}
+  try{
+   ActivateUI $s;[IntegratedWindow]::Chord(0x34,$false);Start-Sleep -Milliseconds 2300
+   if((Request 'labStatus').hotkey -ne 0){throw 'Settings UI conflict accepted'}
+  }finally{[void][IntegratedWindow]::UnregisterHotKey($hwnd,$reserveId)}
+  [IntegratedWindow]::Chord(0x34,$false)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  do{$active=(Request 'labStatus').hotkey;if($active -eq 0x4A){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
+  if($active -ne 0x4A){throw 'Settings UI registration failed'}
+  if((Get-Content -Raw (Join-Path $root 'hotkey.json')|ConvertFrom-Json) -ne 0x4A){throw 'Settings persistence failed'}
+  [void](Request 'labStop');[void](Request 'shutdown')
+  if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Manager host shutdown failed'}
+  if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Settings orphan'};$s.Dispose();$p.Dispose()
+  $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  if((Request 'labStatus').hotkey -ne 0x4A){throw 'Hotkey not restored after restart'}
+  $settings=Request 'settings';$children.Add([int]$settings.uiPid);$s=WaitWindow $settings.uiPid 'ClipboardPlugin — Settings'
+  ActivateUI $s;[IntegratedWindow]::Chord(0x31,$false)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  do{$active=(Request 'labStatus').hotkey;if($active -eq 0){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
+  if($active -ne 0){throw 'Settings UI disable failed'}
+  [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Restarted host shutdown failed'}
+  if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Restarted settings orphan'};$s.Dispose()
+  Record 'actual settings shortcut selection, conflict, persistence, restart, disable' 1 'pass'
+  return
+ }
  if($RestoreOnly){
   [void](Request 'labRecord');Start-Sleep -Milliseconds 350
   $last=[SyntheticClipboard]::WriteFormat($hwnd,'mixed');WaitCount 1
