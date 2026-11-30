@@ -10,7 +10,7 @@ serde_json = "=1.0.140"
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
 sha2 = "=0.10.8"
 png = "=0.17.16"
-iced = { version = "=0.13.1", optional = true, default-features = false, features = ["tiny-skia", "image", "fira-sans"] }
+iced = { version = "=0.13.1", optional = true, default-features = false, features = ["tiny-skia", "image", "fira-sans", "tokio"] }
 [[bin]]
 name = "clipboard_integrated_host"
 path = "src/bin/host.rs"

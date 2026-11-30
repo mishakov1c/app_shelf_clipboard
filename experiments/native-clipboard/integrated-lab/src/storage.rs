@@ -116,6 +116,7 @@ impl Store{
   }
   tx.execute_batch("PRAGMA user_version=2;")?;tx.commit()?;Ok(())
  }
+ pub fn revision(&self)->Result<i64>{Ok(self.db.query_row("PRAGMA data_version",[],|r|r.get(0))?)}
  pub fn count(&self)->Result<i64>{Ok(self.db.query_row("SELECT COUNT(*) FROM history",[],|r|r.get(0))?)}
  pub fn maintain(&mut self,now:i64)->Result<()>{
   let tx=self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;

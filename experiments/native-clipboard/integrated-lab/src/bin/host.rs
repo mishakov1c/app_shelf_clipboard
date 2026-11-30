@@ -101,6 +101,9 @@ impl Session {
    "invoke" if field(m,"commandId")==Some("quick")=>Action::Quick,
    "settings"=>Action::Settings,
    "labHotkey"=>Action::Hotkey,
+   "labRestore"=>Action::Restore,
+   "labVerifyRestore"=>Action::VerifyRestore,
+   "labPaste"=>Action::Paste,
    "labRecord"=>Action::Record,
    "labStop"=>Action::Stop,
    "labCount"=>Action::Count,
@@ -114,7 +117,7 @@ impl Session {
   Some((json!({"apiVersion":1,"id":id,"ok":true}),action))
  }
 }
-enum Action{None,Shutdown,History,Settings,Quick,Hotkey,Record,Stop,Count,Verify,VerifyFormats,VerifyGeneral,Seed,Status}
+enum Action{None,Shutdown,History,Settings,Quick,Hotkey,Restore,VerifyRestore,Paste,Record,Stop,Count,Verify,VerifyFormats,VerifyGeneral,Seed,Status}
 struct WindowSearch<'a>{pid:u32,hwnd:Hwnd,prefix:&'a str}
 extern "system" fn find_window(h:Hwnd,l:isize)->i32{unsafe{
  let search=&mut *(l as *mut WindowSearch<'_>);let mut pid=0;GetWindowThreadProcessId(h,&mut pid);
@@ -209,10 +212,25 @@ fn main(){
    let result=(||->Result<(),String>{
     let path=session.path.as_ref().ok_or("no hello")?;
     match action{
+     Action::None if field(&m,"method")==Some("startBackground")&&owner.is_some()&&lab_path(path)=>{
+      if let Some(key)=storage::preferences::load::<u32>(path,"hotkey.json").filter(|v|matches!(*v,0x56|0x42|0x4a|0x48)){if RegisterHotKey(dispatcher,hotkey_id,0x4006,key)!=0{hotkey=key;}}
+     },
      Action::History|Action::Settings|Action::Quick=>{
       if !lab_path(path){return Err("invalid lab path".into());}
       let pid=match action{Action::History=>history.show(path,session.en,0)?,Action::Settings=>settings.show(path,session.en,1)?,_=>quick.show(path,session.en,2)?};
       response["uiPid"]=json!(pid);
+     },
+     Action::Restore|Action::VerifyRestore|Action::Paste=>{
+      if owner.is_none()||!session.started||!lab_path(path){return Err("Test restore unavailable".into());}
+      let kind=field(&m,"fixture").ok_or("Missing fixture")?;
+      let plain=m.get("plain").and_then(Value::as_bool).ok_or("Missing mode")?;
+      let parts=store.as_ref().ok_or("no database")?.restore_fixture(kind)?;
+      match action{
+       Action::Restore=>{storage::restore::restore(&parts,plain,dispatcher as usize)?;},
+       Action::VerifyRestore=>{storage::restore::verify(&parts,plain,dispatcher as usize)?;},
+       _=>{let target=m.get("target").and_then(Value::as_u64).and_then(|n|usize::try_from(n).ok()).ok_or("Missing test target")?;
+        storage::restore::paste_test(&parts,plain,dispatcher as usize,target)?;}
+      }
      },
      Action::Hotkey=>{
       if owner.is_none()||!session.started||!lab_path(path){return Err("Test hotkey unavailable".into());}
@@ -221,6 +239,7 @@ fn main(){
       if key!=hotkey{
        let next=if hotkey_id==0x41{0x42}else{0x41};
        if key!=0&&RegisterHotKey(dispatcher,next,0x4006,key)==0{win32_error=std::io::Error::last_os_error().raw_os_error().unwrap_or(0);accepted=false;}
+       else if storage::preferences::save(path,"hotkey.json",&key).is_err(){if key!=0{UnregisterHotKey(dispatcher,next);}accepted=false;}
        else{if hotkey!=0{UnregisterHotKey(dispatcher,hotkey_id);}hotkey=key;hotkey_id=next;}
       }
       response["accepted"]=json!(accepted);response["key"]=json!(hotkey);response["win32Error"]=json!(win32_error);

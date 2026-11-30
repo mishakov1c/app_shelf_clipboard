@@ -2,6 +2,8 @@
 use std::{ffi::c_void,path::Path};
 pub mod storage;
 pub mod preview;
+pub mod preferences;
+pub mod restore;
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
 #[link(name="user32")] extern "system" {
@@ -146,6 +148,7 @@ fn fixture_media(kind:&str,seed:u8)->Snapshot{
 }
 impl Store{
  pub fn open(path:&str)->Result<Self,String>{storage::Store::open(Path::new(path),Limits::default()).map(Self).map_err(|e|e.to_string())}
+ pub fn revision(&self)->Result<i64,String>{self.0.revision().map_err(|e|e.to_string())}
  pub fn count(&self)->Result<i64,String>{self.0.count().map_err(|e|e.to_string())}
  fn save(&mut self,clip:&Snapshot)->Result<(),String>{if self.0.save(clip,storage::now_ms()).map_err(|e|e.to_string())?{Ok(())}else{Err("History quota reached".into())}}
  pub fn verify_media(&self)->Result<(),String>{
@@ -192,6 +195,26 @@ impl Store{
  }
  pub fn detail(&self,id:i64)->Result<Detail,String>{
   let parts=self.0.read_id(id).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;Self::describe_parts(parts)
+ }
+ pub fn parts(&self,key:&[u8;32])->Result<Vec<Part>,String>{
+  self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry".into())
+ }
+ pub fn restore_fixture(&self,kind:&str)->Result<Vec<Part>,String>{
+  if !allowed(){return Err("Test fixture unavailable".into());}
+  let clip=match kind{"mixed"=>format_fixtures().pop().ok_or("Missing fixture")?,"unicode"=>fixture_text(UNICODE_FIXTURE),_=>return Err("Unknown fixture".into())};
+  let key=storage::digest(&storage::encode(&clip).map_err(|e|e.to_string())?);self.parts(&key)
+ }
+ pub fn export_png(&self,path:&Path,key:&[u8;32],format:&str)->Result<String,String>{
+  if !allowed()||!lab_data_path(path){return Err("Invalid export path".into());}
+  let part=self.parts(key)?.into_iter().find(|p|p.format==format).ok_or("Missing image")?;
+  let data=match format{"png"=>{preview::png_thumb(&part.data).ok_or("Invalid PNG")?;part.data},"dib"|"dibv5"=>preview::dib_png(&part.data).ok_or("Unsupported image")?,_=>return Err("Not an image".into())};
+  let parent=path.parent().ok_or("Missing directory")?;
+  let name=format!("export-{}-{}.png",storage::now_ms(),std::process::id());
+  use std::io::Write;
+  let dest=parent.join(&name);
+  let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&dest).map_err(|_|"Cannot create export")?;
+  if f.write_all(&data).and_then(|_|f.sync_all()).is_err(){drop(f);let _=std::fs::remove_file(dest);return Err("Export write failed".into());}
+  Ok(name)
  }
  pub fn part_names(&self,key:&[u8;32])->Result<Vec<String>,String>{
   let p=self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;

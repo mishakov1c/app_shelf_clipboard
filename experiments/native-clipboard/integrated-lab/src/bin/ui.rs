@@ -1,21 +1,56 @@
 use clipboard_integrated_lab::{self as storage,Store,Row,Detail};
 use iced::{Element,Length,Theme,Task};
 use iced::widget::{button,column,container,image,row,scrollable,text,text_input,Column};
-use std::{io::Read,path::PathBuf};
+use std::{io::Read,path::{Path,PathBuf},time::Duration};
+#[derive(Clone,serde::Serialize,serde::Deserialize)]struct Preferences{dark:bool,preview:bool,width:f32,height:f32}
+fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json"}else if quick{"quick.json"}else{"manager.json"}}
+fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if quick{460.0}else{900.0},height:if quick{500.0}else{600.0}};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
 const PAGE:usize=100;
-struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool}
+struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
-#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close}
+#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
-  let mut a=Self{path:PathBuf::from(std::env::var_os("APPSHELF_ICED_LAB_DB").expect("parent path")),en:args.iter().any(|s|s=="--en"),settings:args.iter().any(|s|s=="--settings"),quick:args.iter().any(|s|s=="--quick"),dark:true,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:true};
-  a.reload();a
+  let path=PathBuf::from(std::env::var_os("APPSHELF_ICED_LAB_DB").expect("parent path"));let prefs=preferences(&path,args.iter().any(|s|s=="--settings"),args.iter().any(|s|s=="--quick"));
+  let mut a=Self{path,en:args.iter().any(|s|s=="--en"),settings:args.iter().any(|s|s=="--settings"),quick:args.iter().any(|s|s=="--quick"),dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new()};
+  a.check_revision();a.reload();a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
  fn title(&self)->String{if self.settings{self.t("ClipboardPlugin — Настройки","ClipboardPlugin — Settings").into()}else if self.quick{self.t("Буфер обмена — Быстрый доступ","Clipboard — Quick access").into()}else{format!("{} ({})",self.t("AppShelf — Буфер обмена","AppShelf — Clipboard"),self.rows.len())}}
  fn pages(&self)->usize{self.rows.len().div_ceil(PAGE).max(1)}
  fn range(&self)->std::ops::Range<usize>{let from=(self.page*PAGE).min(self.rows.len());from..(from+PAGE).min(self.rows.len())}
+ fn check_revision(&mut self)->bool{
+  if self.watch.is_none(){match Store::readonly(&self.path){Ok(Some(s))=>{self.watch=Some(s);self.revision=-1;},_=>return false}}
+  if let Some(s)=&self.watch{if let Ok(r)=s.revision(){if r!=self.revision{self.revision=r;return true;}}}
+  false
+ }
+ fn refresh_preserving(&mut self){
+  let key=self.selected_key();let chosen=self.chosen.clone();self.reload();
+  if let Some(index)=key.and_then(|k|self.rows.iter().position(|r|r.key==k)){self.page=index/PAGE;self.load_page();self.select(Some(self.rows[index].id));if let Some(f)=chosen.filter(|f|self.formats.contains(f)){self.choose(f);}}
+ }
+ fn persist(&mut self){
+  if !self.dirty{return;}
+  // Resizing a passive, empty window must not create a data directory.
+  if !self.path.parent().is_some_and(|p|p.exists()){return;}
+  self.prefs.dark=self.dark;self.prefs.preview=self.show_preview;
+  match storage::preferences::save(&self.path,prefs_name(self.settings,self.quick),&self.prefs){Ok(())=>self.dirty=false,Err(e)=>{self.error=e;self.dirty=false;}}
+ }
+ fn copy(&mut self,plain:bool){
+  self.notice.clear();
+  if let Some(key)=self.selected_key(){
+   match Store::readonly(&self.path).and_then(|s|s.ok_or("no database".into())).and_then(|s|s.parts(&key)).and_then(|p|storage::restore::ui_copy(&p,plain)){
+    Ok(())=>self.notice=self.t("Скопировано в тестовый буфер","Copied to test clipboard").into(),Err(e)=>self.error=e
+   }
+  }
+ }
+ fn export(&mut self){
+  if let (Some(k),Some(f))=(self.selected_key(),self.chosen.as_deref()){
+   match Store::readonly(&self.path).and_then(|s|s.ok_or("no database".into())).and_then(|s|s.export_png(&self.path,&k,f)){
+    Ok(name)=>self.notice=format!("{}: {}",self.t("PNG сохранён в тестовой папке","PNG saved in test folder"),name),Err(e)=>self.error=e
+   }
+  }
+ }
  fn reload(&mut self){
   self.error.clear();self.page=0;self.rows.clear();self.selected=None;self.detail=None;self.preview=None;self.thumbs.clear();
   match Store::readonly(&self.path){
@@ -56,12 +91,16 @@ impl App{
   match m{
    Message::Query(q)=>{self.query=q.chars().take(256).collect();self.reload();},Message::Filter(f)=>{self.filter=f;self.reload();},Message::Select(id)=>self.select(Some(id)),
    Message::Page(d)=>{self.page=(self.page as i32+d).clamp(0,self.pages() as i32-1) as usize;self.load_page();},
-   Message::Theme=>self.dark=!self.dark,Message::Refresh=>self.reload(),
+   Message::Theme=>{self.dark=!self.dark;self.dirty=true;self.persist();},Message::Refresh=>self.refresh_preserving(),
    Message::Flag(k,a,v)=>{self.confirm=None;self.modify(k,a,v);},
    Message::Ask(c)=>self.confirm=Some(c),Message::Cancel=>self.confirm=None,
    Message::Apply=>{if let Some(c)=self.confirm.take(){match c{Confirm::Delete(k)=>self.modify(k,2,false),Confirm::Clear(all)=>self.modify([0;32],if all{4}else{3},false)}}},
-   Message::Format(f)=>self.choose(f),Message::TogglePreview=>{self.show_preview=!self.show_preview;self.load_page();},
-   Message::Close=>return iced::window::get_latest().and_then(iced::window::close),
+   Message::Format(f)=>self.choose(f),Message::TogglePreview=>{self.show_preview=!self.show_preview;self.dirty=true;self.persist();self.load_page();},
+   Message::Tick=>{self.persist();if self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}},
+   Message::Resized(s)=>{if (340.0..=2400.0).contains(&s.width)&&(300.0..=1600.0).contains(&s.height)&&(self.prefs.width!=s.width||self.prefs.height!=s.height){self.prefs.width=s.width;self.prefs.height=s.height;self.dirty=true;}},
+   Message::Move(d)=>{if self.quick&&!self.rows.is_empty(){let i=self.selected.and_then(|id|self.rows.iter().position(|r|r.id==id)).unwrap_or(0);let next=(i as i32+d).clamp(0,self.rows.len() as i32-1) as usize;self.select(Some(self.rows[next].id));}},
+   Message::Copy(plain)=>self.copy(plain),Message::Export=>self.export(),
+   Message::Close=>{self.persist();return iced::window::get_latest().and_then(iced::window::close);},
   }
   Task::none()
  }
@@ -83,7 +122,7 @@ impl App{
    for r in &self.rows{
     items=items.push(button(column![text(&r.title).size(15),text(&r.source).size(11)].spacing(3)).width(Length::Fill).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){button::primary}else{button::secondary}));
    }
-   return container(column![row![text(self.t("Быстрый доступ","Quick access")).size(22).width(Length::Fill),refresh],text_input(self.t("Поиск в истории","Search history"),&self.query).on_input(Message::Query),scrollable(items).height(Length::Fill),text(self.t("До 100 записей · только просмотр","Up to 100 entries · browse only")).size(12),text(&self.error).size(12),button(self.t("Закрыть","Close")).on_press(Message::Close)].spacing(10)).padding(14).width(Length::Fill).height(Length::Fill).into();
+   return container(column![row![text(self.t("Быстрый доступ","Quick access")).size(22).width(Length::Fill),refresh],text_input(self.t("Поиск в истории","Search history"),&self.query).on_input(Message::Query),scrollable(items).height(Length::Fill),text(self.t("До 100 записей · тестовое копирование","Up to 100 entries · test copy")).size(12),text(&self.notice).size(12),text(&self.error).size(12),row![button(self.t("Копировать","Copy")).on_press_maybe(self.selected_key().map(|_|Message::Copy(false))),button(self.t("Только текст","Plain text")).on_press_maybe(self.selected_key().map(|_|Message::Copy(true))),button(self.t("Закрыть","Close")).on_press(Message::Close)].spacing(6)].spacing(10)).padding(14).width(Length::Fill).height(Length::Fill).into();
   }
   let header=row![text(self.t("История буфера","Clipboard history")).size(24).width(Length::Fill),refresh,theme,button(if self.show_preview{self.t("Скрыть просмотр","Hide preview")}else{self.t("Показать просмотр","Show preview")}).on_press(Message::TogglePreview)].spacing(8);
   let names=[self.t("Всё","All"),self.t("Текст","Text"),self.t("Изображения","Images"),self.t("Файлы","Files"),self.t("Избранное","Favorites"),self.t("Закреплённые","Pinned"),self.t("Ссылки","Links"),"HTML","RTF"];
@@ -110,7 +149,9 @@ impl App{
    preview=preview.push(text(format!("{} · {} {}",r.source,r.bytes,self.t("байт","bytes"))).size(12));
   }
   if !self.formats.is_empty(){preview=preview.push(iced::widget::pick_list(self.formats.clone(),self.chosen.clone(),Message::Format));}
-  if let Some(handle)=&self.preview{preview=preview.push(image(handle.clone()).width(Length::Fill).height(192));}
+  if self.selected_key().is_some(){preview=preview.push(row![button(self.t("Копировать","Copy")).on_press(Message::Copy(false)),button(self.t("Только текст","Plain text")).on_press(Message::Copy(true))].spacing(6));}
+  if let Some(handle)=&self.preview{preview=preview.push(image(handle.clone()).width(Length::Fill).height(192));preview=preview.push(button(self.t("Сохранить PNG","Save PNG")).on_press(Message::Export));}
+  if !self.notice.is_empty(){preview=preview.push(text(&self.notice).size(12));}
   if let Some(d)=&self.detail{preview=preview.push(scrollable(text(&d.body).size(15)));}else{preview=preview.push(text(self.t("Нет записей","No entries")));}
   if !self.error.is_empty(){preview=preview.push(text(&self.error));}
   let details=container(preview).padding(16).width(Length::Fill).height(Length::Fill).style(container::rounded_box);
@@ -125,9 +166,18 @@ fn main()->iced::Result{
  if !storage::lab_data_path(&path){std::process::exit(2);}
  // An inherited anonymous pipe is held open by the parent; EOF also ends UI on parent crash.
  std::thread::spawn(||{let mut input=std::io::stdin().lock();let mut b=[0u8;1];let _=input.read(&mut b);std::process::exit(0);});
- let quick=std::env::args().any(|s|s=="--quick");
+ let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let prefs=preferences(&path,settings,quick);
  iced::application(App::title,App::update,App::view).theme(App::theme)
-  .window_size(if quick{(460.0,500.0)}else{(900.0,600.0)})
-  .subscription(|_|iced::keyboard::on_key_press(|key,_|match key{iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)=>Some(Message::Close),_=>None}))
+  .window_size((prefs.width,prefs.height))
+  .subscription(move |_|iced::Subscription::batch([
+   iced::time::every(Duration::from_secs(2)).map(|_|Message::Tick),
+   iced::window::resize_events().map(|(_,s)|Message::Resized(s)),
+   iced::keyboard::on_key_press(move |key,_|match key{
+    iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)=>Some(Message::Close),
+    iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowDown) if quick=>Some(Message::Move(1)),
+    iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowUp) if quick=>Some(Message::Move(-1)),
+    _=>None
+   })
+  ]))
   .run_with(||(App::new(),Task::none()))
 }

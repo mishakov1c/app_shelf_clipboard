@@ -1,0 +1,111 @@
+//! Lab-only clipboard restoration; no global keyboard injection.
+use super::{Hwnd,Part,registered,sequence,owner_pid,read_raw,trim_text,ClipboardGuard};
+use std::{ffi::c_void,ptr::null_mut};
+#[link(name="user32")]extern "system"{
+ fn OpenClipboard(h:Hwnd)->i32;fn EmptyClipboard()->i32;fn SetClipboardData(f:u32,h:Hwnd)->Hwnd;
+ fn GetForegroundWindow()->Hwnd;fn GetWindowThreadProcessId(h:Hwnd,p:*mut u32)->u32;
+ fn GetAncestor(h:Hwnd,flags:u32)->Hwnd;fn GetClassNameW(h:Hwnd,b:*mut u16,n:i32)->i32;
+ fn GetGUIThreadInfo(tid:u32,info:*mut GuiInfo)->i32;
+ fn SendMessageTimeoutW(h:Hwnd,m:u32,w:usize,l:isize,flags:u32,timeout:u32,result:*mut usize)->isize;
+}
+#[link(name="kernel32")]extern "system"{
+ fn GlobalAlloc(flags:u32,n:usize)->Hwnd;fn GlobalLock(h:Hwnd)->*mut c_void;fn GlobalUnlock(h:Hwnd)->i32;fn GlobalFree(h:Hwnd)->Hwnd;
+}
+#[repr(C)]struct Rect{left:i32,top:i32,right:i32,bottom:i32}
+#[repr(C)]struct GuiInfo{size:u32,flags:u32,active:Hwnd,focus:Hwnd,capture:Hwnd,menu:Hwnd,move_size:Hwnd,caret:Hwnd,rect:Rect}
+struct Memory(Hwnd);
+impl Drop for Memory{fn drop(&mut self){if !self.0.is_null(){unsafe{GlobalFree(self.0);}}}}
+fn file_blob(data:&[u8])->Option<Vec<u8>>{
+ let names:Vec<String>=serde_json::from_slice(data).ok()?;if names.is_empty()||names.len()>1024{return None;}
+ let mut out=vec![0;20];out[0]=20;out[16]=1;
+ for name in names{if name.is_empty()||name.contains('\0')||name.encode_utf16().count()>32767{return None;}
+  for c in name.encode_utf16().chain(Some(0)){out.extend_from_slice(&c.to_le_bytes());if out.len()>super::FORMAT_BUDGET{return None;}}
+ }out.extend_from_slice(&[0,0]);Some(out)
+}
+fn formats(parts:&[Part],plain:bool)->Option<Vec<(u32,Vec<u8>)>>{
+ let mut out=Vec::new();
+ for part in parts{
+  if plain&&part.format!="unicode"{continue;}
+  let (id,data)=match part.format.as_str(){
+   "unicode"=>{let mut b=part.data.clone();if b.len()%2!=0||b.chunks_exact(2).any(|v|v==[0,0]){return None;}b.extend_from_slice(&[0,0]);(13,b)},
+   "html"|"rtf"=>{if part.data.contains(&0){return None;}let mut b=part.data.clone();b.push(0);(registered(if part.format=="html"{"HTML Format"}else{"Rich Text Format"})?,b)},
+   "png"=>(registered("PNG")?,part.data.clone()),"dib"=>(8,part.data.clone()),"dibv5"=>(17,part.data.clone()),
+   "files"=>(15,file_blob(&part.data)?),_=>return None,
+  };
+  if data.is_empty(){return None;}out.push((id,data));
+ }
+ if out.is_empty(){return None;}
+ // Mark every restored snapshot so monitors that honor privacy markers ignore it.
+ out.insert(0,(registered("ExcludeClipboardContentFromMonitorProcessing")?,vec![1,0,0,0]));
+ Some(out)
+}
+fn test_owner()->Option<u32>{if !super::allowed(){return None;}std::env::var("APPSHELF_LAB_OWNER").ok()?.parse::<u32>().ok().filter(|p|*p!=0)}
+fn pid(h:Hwnd)->u32{unsafe{let mut p=0;GetWindowThreadProcessId(h,&mut p);p}}
+fn eligible_owner(writer:u32)->bool{let p=owner_pid();p==writer||p==std::process::id()}
+pub fn restore(parts:&[Part],plain:bool,window:usize)->Result<u32,String>{
+ let writer=test_owner().ok_or("Test clipboard unavailable")?;let h=window as Hwnd;
+ if h.is_null()||pid(h)!=std::process::id()||!eligible_owner(writer){return Err("Clipboard owner changed".into());}
+ let baseline=sequence();
+ let values=formats(parts,plain).ok_or("Unsupported restore format")?;
+ // Allocate all handles before touching clipboard. Ownership transfers only on success.
+ let mut mem=Vec::new();
+ unsafe{
+  for (f,b) in values{
+   let handle=Memory(GlobalAlloc(0x42,b.len()));if handle.0.is_null(){return Err("Clipboard allocation failed".into());}
+   let p=GlobalLock(handle.0);if p.is_null(){return Err("Clipboard lock failed".into());}
+   std::ptr::copy_nonoverlapping(b.as_ptr(),p as *mut u8,b.len());GlobalUnlock(handle.0);mem.push((f,handle));
+  }
+  if OpenClipboard(h)==0{return Err("Clipboard busy".into());}
+  let _guard=ClipboardGuard;
+  if sequence()!=baseline||!eligible_owner(writer){return Err("Clipboard changed".into());}
+  if EmptyClipboard()==0{return Err("Clipboard clear failed".into());}
+  for (f,handle) in &mut mem{
+   if SetClipboardData(*f,handle.0).is_null(){EmptyClipboard();return Err("Clipboard write failed (partial contents removed)".into());}
+   handle.0=null_mut();
+  }
+ }
+ Ok(sequence())
+}
+pub fn ui_copy(parts:&[Part],plain:bool)->Result<(),String>{
+ let h=unsafe{GetForegroundWindow()};
+ restore(parts,plain,h as usize).map(|_|())
+}
+// Only the explicit hosted test writer's currently focused standard EDIT control.
+// Never activate another application or synthesize input. UI integration is deferred.
+fn target_ok(target:usize,writer:u32)->bool{unsafe{
+ let h=target as Hwnd;let mut p=0;let tid=GetWindowThreadProcessId(h,&mut p);
+ if h.is_null()||p!=writer||tid==0||GetAncestor(h,2)!=GetForegroundWindow(){return false;}
+ let mut info:GuiInfo=std::mem::zeroed();info.size=std::mem::size_of::<GuiInfo>() as u32;
+ if GetGUIThreadInfo(tid,&mut info)==0||info.focus!=h{return false;}
+ let mut class=[0u16;256];let n=GetClassNameW(h,class.as_mut_ptr(),class.len() as i32);
+ if n<=0{return false;}let class=String::from_utf16_lossy(&class[..n as usize]);
+ class.eq_ignore_ascii_case("Edit")||class.starts_with("WindowsForms10.EDIT.")
+}}
+pub fn paste_test(parts:&[Part],plain:bool,window:usize,target:usize)->Result<(),String>{
+ let writer=test_owner().ok_or("Test paste unavailable")?;
+ if !target_ok(target,writer){return Err("Paste target changed".into());}
+ let seq=restore(parts,plain,window)?;
+ if !target_ok(target,writer)||sequence()!=seq||owner_pid()!=std::process::id(){return Err("Paste target or clipboard changed".into());}
+ let mut result=0usize;
+ if unsafe{SendMessageTimeoutW(target as Hwnd,0x0302,0,0,3,1500,&mut result)}==0{return Err("Test paste failed".into());}
+ Ok(())
+}
+pub fn verify(parts:&[Part],plain:bool,window:usize)->Result<(),String>{
+ if test_owner().is_none()||owner_pid()!=std::process::id(){return Err("Unexpected clipboard owner".into());}
+ if unsafe{OpenClipboard(window as Hwnd)}==0{return Err("Clipboard busy".into());}let _guard=ClipboardGuard;
+ if owner_pid()!=std::process::id(){return Err("Unexpected clipboard owner".into());}
+ let expected=formats(parts,plain).ok_or("Invalid expected format")?;
+ for (f,b) in expected{
+  let raw=read_raw(f,super::FORMAT_BUDGET).ok_or("Missing restored format")?;
+  if !super::exact_fixture(&raw,&b){return Err("Restored bytes mismatch".into());}
+ }
+ if plain{for name in ["HTML Format","Rich Text Format","PNG"]{if super::available(registered(name).ok_or("Registration")?){return Err("Unexpected rich format".into());}}if super::available(15){return Err("Unexpected files".into());}}
+ Ok(())
+}
+#[cfg(test)]mod tests{
+ use super::*;
+ #[test]fn file_drop_round_trip(){
+  let p=super::super::file_part(1);let data=file_blob(&p.data).unwrap();assert_eq!(super::super::parse_drop(&data,1024).unwrap(),p.data);
+  assert!(file_blob(br#"["a\u0000b"]"#).is_none());assert!(file_blob(b"[]").is_none());
+ }
+}

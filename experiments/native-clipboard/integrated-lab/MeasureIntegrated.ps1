@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly,[switch]$QuickOnly)
+param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Report,[switch]$FormatsOnly,[switch]$GeneralOnly,[switch]$QuickOnly,[switch]$RestoreOnly)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Core' -or [Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Hosted Windows pwsh STA only'}
 Add-Type -AssemblyName System.Windows.Forms
@@ -129,7 +129,7 @@ $env:APPSHELF_LAB_OWNER="$PID";if($GeneralOnly){$env:APPSHELF_LAB_GENERAL="1"}el
 function Record($metric,$value,$unit){$results.Add([pscustomobject]@{metric=$metric;value=$value;unit=$unit});Write-Host "$metric | $value $unit"}
 function ReadExact($s,[int]$n,[int]$timeout=15000){
  $b=[byte[]]::new($n);$offset=0
- while($offset -lt $n){$t=$s.ReadAsync($b,$offset,$n-$offset);if(-not $t.Wait($timeout)){throw 'IPC timeout'};$got=$t.Result;if($got -eq 0){throw 'IPC EOF'};$offset+=$got}
+ while($offset -lt $n){$t=$s.ReadAsync($b,$offset,$n-$offset);if($RestoreOnly){$sw=[Diagnostics.Stopwatch]::StartNew();while(-not $t.IsCompleted -and $sw.ElapsedMilliseconds -lt $timeout){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 10};if(-not $t.IsCompleted){throw 'IPC timeout'}}elseif(-not $t.Wait($timeout)){throw 'IPC timeout'};$got=$t.Result;if($got -eq 0){throw 'IPC EOF'};$offset+=$got}
  return ,$b
 }
 function Request([string]$method,$extra=@{},[int]$timeout=15000){
@@ -214,6 +214,27 @@ try{
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
  [void](Request 'startBackground');WaitCount 0
  if(Test-Path $root){throw 'Data created before opt-in'}
+ if($RestoreOnly){
+  [void](Request 'labRecord');Start-Sleep -Milliseconds 350
+  $last=[SyntheticClipboard]::WriteFormat($hwnd,'mixed');WaitCount 1
+  [void](Request 'labRestore' @{fixture='mixed';plain=$false});[void](Request 'labVerifyRestore' @{fixture='mixed';plain=$false})
+  [void](Request 'labRestore' @{fixture='mixed';plain=$true});[void](Request 'labVerifyRestore' @{fixture='mixed';plain=$true})
+  Start-Sleep -Milliseconds 350;WaitCount 1
+  $field=[Windows.Forms.TextBox]::new();$field.Multiline=$true;$field.Dock='Fill';$writer.Controls.Add($field)
+  $writer.Text='AppShelf isolated paste target';$writer.Show();$writer.Activate();[void]$field.Focus()
+  [Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 100
+  [void](Request 'labPaste' @{fixture='mixed';plain=$true;target=$field.Handle.ToInt64()})
+  if($field.Text -ne 'APPSHELF-LAB-MIXED'){throw 'Pasted text mismatch'}
+  [void](Request 'labPaste' @{fixture='mixed';plain=$false;target=$field.Handle.ToInt64()})
+  if($field.Text -ne 'APPSHELF-LAB-MIXEDAPPSHELF-LAB-MIXED'){throw 'Rich restoration paste mismatch'}
+  [void](Request 'labVerifyRestore' @{fixture='mixed';plain=$false})
+  Start-Sleep -Milliseconds 350;WaitCount 1
+  [void](Request 'labStop')
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-RESTORE-CLEANUP')
+  [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Restore host shutdown failed'}
+  Record 'rich/plain restore, actual EDIT paste and no self capture' 1 'pass'
+  return
+ }
  if($QuickOnly){
   $reservedHotkeyId=0x5511;$reserved=[IntegratedWindow]::RegisterHotKey($hwnd,$reservedHotkeyId,0x4006,0x4A)
   if(-not $reserved){throw "Cannot reserve isolated test hotkey: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"}
@@ -222,7 +243,9 @@ try{
   }finally{if(-not [IntegratedWindow]::UnregisterHotKey($hwnd,$reservedHotkeyId)){throw "Cannot release reserved hotkey: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"}}
   $hot=Request 'labHotkey' @{key=0x4A};if(-not $hot.accepted -or $hot.key -ne 0x4A){throw "Hotkey registration failed: Win32 $($hot.win32Error)"}
   $id2=0x5512;if([IntegratedWindow]::RegisterHotKey($hwnd,$id2,0x4006,0x4A)){[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id2);throw 'Host did not own the hotkey'}
+  $pref=Join-Path $root 'hotkey.json';if((Get-Content -Raw $pref|ConvertFrom-Json) -ne 0x4A){throw 'Hotkey persistence failed'}
   $off=Request 'labHotkey' @{key=0};if(-not $off.accepted -or $off.key -ne 0){throw 'Hotkey disable failed'}
+  if((Get-Content -Raw $pref|ConvertFrom-Json) -ne 0){throw 'Hotkey off persistence failed'}
   if(-not [IntegratedWindow]::RegisterHotKey($hwnd,$id2,0x4006,0x4A)){throw 'Hotkey was not released'};[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id2)
   [void](Request 'labRecord');Start-Sleep -Milliseconds 350
   for($i=1;$i -le 3;$i++){$last=[SyntheticClipboard]::Write($hwnd,"APPSHELF-LAB-QUICK-$i");WaitCount $i}

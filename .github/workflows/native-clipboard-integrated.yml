@@ -78,6 +78,12 @@ jobs:
         run: |
           pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/quick" -QuickOnly
           if($LASTEXITCODE -ne 0){throw 'Quick access acceptance failed'}
+      - name: Native restore and isolated EDIT paste
+        if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/restore" -RestoreOnly
+          if($LASTEXITCODE -ne 0){throw 'Native restore acceptance failed'}
       - name: Integrated capture and process-tree resource workload
         if: ${{ !cancelled() && steps.lifecycle.outcome != 'skipped' }}
         shell: pwsh
