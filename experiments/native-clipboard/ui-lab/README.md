@@ -7,3 +7,5 @@ The GitHub-hosted Windows matrix uses separate machines, so resource comparisons
 The filtered run uses the same command-line query marker (50 image rows); manual interactive query/filter/selection remains to be tested. Full runtime memory includes the UI process only, not the separate Rust background process. A combined process-tree and longer stability benchmark follows after selection.
 
 Slint has licensing conditions; Iced and egui have permissive licensing. CI exports actual dependency metadata and the generated lockfile for audit. Direct dependencies are pinned; the initial transitive lockfile is generated on CI and not yet checked in. Review all actual dependency licenses against the plugin's distribution license before deciding. No selection is made before measurements and screenshot review.
+
+Second run: correct Slint layout syntax and test egui with separate WGPU and Glow/OpenGL builds (not an implicit fallback). Collect stdout/stderr and exit codes for each case, including early crashes. Backend results must remain distinct. Iced baseline remains unchanged.

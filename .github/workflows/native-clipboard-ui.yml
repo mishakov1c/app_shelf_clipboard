@@ -16,7 +16,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ui: [slint, iced, egui]
+        include:
+          - { ui: slint, feature: slint-ui, bin: slint_lab }
+          - { ui: iced, feature: iced-ui, bin: iced_lab }
+          - { ui: egui-wgpu, feature: egui-ui, bin: egui_lab }
+          - { ui: egui-glow, feature: egui-glow-ui, bin: egui_glow_lab }
     steps:
       - uses: actions/checkout@v5
         with:
@@ -32,7 +36,7 @@ jobs:
           rustc +stable --version
           cargo +stable test --lib
           if ($LASTEXITCODE -ne 0) { throw 'Shared fixture tests failed' }
-          cargo +stable build --release --locked --features "${{ matrix.ui }}-ui" --bin "${{ matrix.ui }}_lab"
+          cargo +stable build --release --locked --features "${{ matrix.feature }}" --bin "${{ matrix.bin }}"
           if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
       - name: Record dependencies and licenses
         shell: pwsh
@@ -41,13 +45,13 @@ jobs:
           $report = Join-Path $env:RUNNER_TEMP 'ui-report'
           New-Item -ItemType Directory -Force $report | Out-Null
           Copy-Item Cargo.lock "$report/Cargo.lock"
-          cargo +stable metadata --locked --format-version 1 --features "${{ matrix.ui }}-ui" | Set-Content -Encoding utf8 "$report/metadata.json"
+          cargo +stable metadata --locked --format-version 1 --features "${{ matrix.feature }}" | Set-Content -Encoding utf8 "$report/metadata.json"
           if ($LASTEXITCODE -ne 0) { throw 'Dependency metadata failed' }
       - name: Real window resource measurements and screenshots
         shell: pwsh
         working-directory: experiments/native-clipboard/ui-lab
         run: |
-          pwsh -NoProfile -STA -File MeasureUi.ps1 -Exe "target/release/${{ matrix.ui }}_lab.exe" -Report "$env:RUNNER_TEMP/ui-report"
+          pwsh -NoProfile -STA -File MeasureUi.ps1 -Exe "target/release/${{ matrix.bin }}.exe" -Report "$env:RUNNER_TEMP/ui-report"
           if ($LASTEXITCODE -ne 0) { throw 'UI measurement failed' }
       - uses: actions/upload-artifact@v4
         if: always()

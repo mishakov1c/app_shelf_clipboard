@@ -6,12 +6,13 @@ edition = "2021"
 [features]
 slint-ui = ["dep:slint"]
 iced-ui = ["dep:iced"]
-egui-ui = ["dep:eframe"]
+egui-ui = ["dep:eframe", "eframe/wgpu"]
+egui-glow-ui = ["dep:eframe", "eframe/glow"]
 
 [dependencies]
 slint = { version = "=1.10.0", optional = true, default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
 iced = { version = "=0.13.1", optional = true, default-features = false, features = ["tiny-skia", "image", "fira-sans"] }
-eframe = { version = "=0.31.1", optional = true, default-features = false, features = ["wgpu", "default_fonts"] }
+eframe = { version = "=0.31.1", optional = true, default-features = false, features = ["default_fonts"] }
 
 [[bin]]
 name = "slint_lab"
@@ -25,6 +26,11 @@ required-features = ["iced-ui"]
 name = "egui_lab"
 path = "src/bin/egui_lab.rs"
 required-features = ["egui-ui"]
+
+[[bin]]
+name = "egui_glow_lab"
+path = "src/bin/egui_glow_lab.rs"
+required-features = ["egui-glow-ui"]
 
 [profile.release]
 opt-level = 3

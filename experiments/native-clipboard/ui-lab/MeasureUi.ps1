@@ -46,11 +46,12 @@ function Screenshot($p,$name){
  return $r
 }
 function RunCase($case,[string[]]$arguments){
- $p=$null
+ $p=$null;$err=$null;$out=$null
  try{
   $psi=[Diagnostics.ProcessStartInfo]::new($Exe);$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
   foreach($a in $arguments){$psi.ArgumentList.Add($a)}
   $psi.RedirectStandardError=$true;$psi.RedirectStandardOutput=$true
+  $psi.Environment['RUST_BACKTRACE']='1'
   $sw=[Diagnostics.Stopwatch]::StartNew();$p=[Diagnostics.Process]::Start($psi)
   $err=$p.StandardError.ReadToEndAsync();$out=$p.StandardOutput.ReadToEndAsync()
   do{$p.Refresh();if($p.HasExited){throw "UI startup failed ($($p.ExitCode)): $($err.GetAwaiter().GetResult())"};if($p.MainWindowHandle -ne 0 -and [LabWindow]::IsWindowVisible($p.MainWindowHandle)){break};Start-Sleep -Milliseconds 25}while($sw.ElapsedMilliseconds -lt 20000)
@@ -83,7 +84,12 @@ function RunCase($case,[string[]]$arguments){
   Record $case 'close to exit' $close.ElapsedMilliseconds 'ms'
   Record $case 'acceptance' 1 'pass'
  }finally{
-  if($p){if(-not $p.HasExited){$p.Kill();$p.WaitForExit()};$p.Dispose()}
+  if($p){
+   if(-not $p.HasExited){$p.Kill();$p.WaitForExit()}
+   if($err){$diagnostics=$err.GetAwaiter().GetResult();Set-Content -Encoding utf8 (Join-Path $Report "$case.stderr.txt") $diagnostics; if($diagnostics){Write-Host "UI stderr ($case): $diagnostics"}}
+   if($out){$stdout=$out.GetAwaiter().GetResult();Set-Content -Encoding utf8 (Join-Path $Report "$case.stdout.txt") $stdout}
+   Write-Host "UI exit ($case): $($p.ExitCode)";$p.Dispose()
+  }
  }
 }
 try{

@@ -5,7 +5,7 @@ slint::slint!{
  import { Button, LineEdit, ListView } from "std-widgets.slint";
  export struct Item { index:int, title:string, kind:string, thumbnail:image, has-image:bool }
  export component History inherits Window {
-  title:"Clipboard UI Lab"; width:900px; height:600px; min-width:760px; min-height:480px;
+  title:"Clipboard UI Lab"; width:900px; height:600px;
   in-out property <bool> dark:true;
   in-out property <[Item]> entries;
   in-out property <string> query;
@@ -35,7 +35,7 @@ slint::slint!{
    }
    HorizontalLayout { spacing:12px; vertical-stretch:1;
     Rectangle { width:390px; border-radius:9px; background:root.panel;
-     ListView { x:6px;y:6px;width:parent.width-12px;height:parent.height-12px;
+     ListView { x:6px;y:6px;width:parent.width - 12px;height:parent.height - 12px;
       for entry in root.entries: Rectangle { height:54px; border-radius:6px; background:entry.index==root.selected?(root.dark?#324765:#dbeafe):transparent;
        HorizontalLayout{padding:6px;spacing:8px;
         Rectangle{width:52px;height:40px;background:root.bg;border-radius:4px;
@@ -83,10 +83,10 @@ fn main()->Result<(),slint::PlatformError>{
  let ui=History::new()?;let state=Rc::new(RefCell::new(Lab::new()));
  let images=Rc::new((0..8).map(|i|Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&common::pixels(i),common::THUMB_W as u32,common::THUMB_H as u32))).collect::<Vec<_>>());
  ui.set_query(state.borrow().query.clone().into());refresh(&ui,&state.borrow(),&images);
- macro_rules! bind{($method:ident,$arg:ident,$change:expr,$refresh:ident)=>{
+ macro_rules! bind{($method:ident,$arg:ident,$change:expr,$refresh:ident)=>{{
   let weak=ui.as_weak();let state=state.clone();let images=images.clone();
   ui.$method(move|$arg|{let mut s=state.borrow_mut();($change)(&mut s,$arg);if let Some(ui)=weak.upgrade(){$refresh(&ui,&s,&images);}});
- }}
+ }}}
  bind!(on_search,q,|s:&mut Lab,q:slint::SharedString|{s.query=q.to_string();s.refresh();},refresh);
  bind!(on_filter,f,|s:&mut Lab,f:i32|{s.filter=f as usize;s.refresh();},refresh);
  bind!(on_choose,i,|s:&mut Lab,i:i32|{s.selected=Some(i as usize);},detail);
