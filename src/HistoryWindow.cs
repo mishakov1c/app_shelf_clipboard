@@ -62,8 +62,8 @@ internal sealed class HistoryWindow : Window
         var root=new DockPanel{Margin=new Thickness(14)};
         var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         top.Children.Add(new TextBlock{Text=T("История буфера обмена","Clipboard history"),FontSize=23,Margin=new Thickness(0,0,0,6)});
-        top.Children.Add(new TextBlock{Text=T("Разработка 0.3.0. Запись только после явного включения; история не зашифрована.",
-            "Development 0.3.0. Recording requires explicit consent; history is not encrypted."),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
+        top.Children.Add(new TextBlock{Text=T("Разработка 0.4.0. Запись только после явного включения; история не зашифрована.",
+            "Development 0.4.0. Recording requires explicit consent; history is not encrypted."),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
         var controls=new WrapPanel{Margin=new Thickness(0,0,0,8)};top.Children.Add(controls);
         Id(recording,"HistoryRecording");recording.Click+=(_,_)=>{toggleRecording();UpdateStatus();};controls.Children.Add(recording);
         var settingsButton=new Button{Content=T("Настройки","Settings"),Margin=new Thickness(6,0,0,0)};Id(settingsButton,"HistorySettings");settingsButton.Click+=(_,_)=>openSettings();controls.Children.Add(settingsButton);

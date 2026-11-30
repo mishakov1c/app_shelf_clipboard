@@ -10,7 +10,7 @@ namespace ClipboardPlugin;
 internal sealed class PluginSession(Application app)
 {
     private const string PluginId = "mishakov1c.clipboard";
-    private const string Version = "0.3.0";
+    private const string Version = "0.4.0";
     private ClipboardMonitor? monitor;
     private string? dataDirectory;
     private bool backgroundStarted;
@@ -18,6 +18,8 @@ internal sealed class PluginSession(Application app)
     private DispatcherTimer? retention;
     private bool english;
     private Window? history, settings;
+    private QuickHotkey? hotkey;
+    private QuickWindow? quick;
     private string T(string ru, string en) => english ? en : ru;
 
     internal async Task RunAsync()
@@ -71,6 +73,7 @@ internal sealed class PluginSession(Application app)
                     await app.Dispatcher.InvokeAsync(() => {
                         monitor=new ClipboardMonitor(dataDirectory!);
                         _=monitor.InitializeAsync();
+                        hotkey=new QuickHotkey(dataDirectory!,ShowQuick);
                         retention=new DispatcherTimer{Interval=TimeSpan.FromHours(1)};
                         retention.Tick+=async (_,_)=>{if(monitor?.Ready==true&&monitor.Status is "off" or "error")await monitor.MaintainAsync();};
                         retention.Start();
@@ -102,9 +105,16 @@ internal sealed class PluginSession(Application app)
         {
             // Malformed or interrupted IPC ends this session, without writing request details to logs.
         }
-        finally { _ = app.Dispatcher.BeginInvoke(new Action(() => { retention?.Stop(); monitor?.Dispose(); app.Shutdown(); })); }
+        finally { _ = app.Dispatcher.BeginInvoke(new Action(() => { retention?.Stop();hotkey?.Dispose();monitor?.Dispose();app.Shutdown(); })); }
     }
 
+    private void ShowQuick(IntPtr foreground)
+    {
+        if(dataDirectory==null)return;
+        if(quick!=null){quick.Activate();return;}
+        var window=new QuickWindow(dataDirectory,english,foreground,()=>Show(true));
+        quick=window;window.Closed+=(_,_)=>quick=null;window.Show();window.Activate();
+    }
     private void ToggleRecording()
     {
         if(monitor?.Ready!=true)return;
@@ -143,14 +153,30 @@ internal sealed class PluginSession(Application app)
         var toggle=new Button{HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,6)};
         toggle.Click+=(_,_)=>ToggleRecording();
         panel.Children.Add(toggle);
+        Heading(T("Горячая клавиша","Hotkey"));
+        var choices=new ComboBox{Width=200,HorizontalAlignment=HorizontalAlignment.Left};
+        string Label(uint key)=>key==0?T("Выключена","Disabled"):"Ctrl+Shift+"+(char)key;
+        foreach(uint key in QuickHotkey.Options)choices.Items.Add(Label(key));
+        choices.SelectedIndex=Array.IndexOf(QuickHotkey.Options,hotkey?.Desired??0x56u);
+        System.Windows.Automation.AutomationProperties.SetAutomationId(choices,"QuickHotkeyChoice");
+        panel.Children.Add(choices);
+        var applyHotkey=new Button{Content=T("Применить сочетание","Apply hotkey"),HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,5,0,5)};
+        var hotkeyStatus=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=PluginAppearance.Brush("#A7B8CD")};
+        void RefreshHotkey()=>hotkeyStatus.Text=hotkey?.Desired==0?T("Сочетание выключено","Hotkey disabled"):hotkey?.Registered==true?T("Сочетание активно","Hotkey registered"):T("Сочетание недоступно. Выберите другое.","Hotkey unavailable. Choose another.");
+        applyHotkey.Click+=(_,_)=>{
+            if(hotkey==null||choices.SelectedIndex<0)return;
+            if(!hotkey.Apply(QuickHotkey.Options[choices.SelectedIndex])){hotkeyStatus.Text=T("Не удалось применить сочетание; прежнее сохранено.","Could not apply hotkey; previous setting retained.");return;}
+            RefreshHotkey();
+        };
+        panel.Children.Add(applyHotkey);panel.Children.Add(hotkeyStatus);RefreshHotkey();
         Heading(T("Хранение истории","History storage"));
         Note(T("До 5000 записей · 30 дней · 20 МиБ на запись. Закреплённые записи не удаляются по сроку хранения.",
             "Up to 5000 entries · 30 days · 20 MiB per entry. Pinned entries do not expire."));
         Note(T("Лимит базы: 248 МиБ, резерв под журнал транзакций входит в общий бюджет 512 МиБ. Изменение лимитов будет доступно позже.",
             "Database limit: 248 MiB, with rollback journal reserve within the 512 MiB budget. Editable limits will come later."));
         Heading(T("Конфиденциальность","Privacy"));
-        Note(T("Разработка 0.3.0. Запись только после явного включения; история не зашифрована.",
-            "Development 0.3.0. Recording requires explicit consent; history is not encrypted."));
+        Note(T("Разработка 0.4.0. Запись только после явного включения; история не зашифрована.",
+            "Development 0.4.0. Recording requires explicit consent; history is not encrypted."));
         Note(T("Известные менеджеры паролей и системные маркеры исключаются автоматически. Не все секреты можно распознать.",
             "Known password managers and system privacy markers are excluded automatically. Not all secrets can be detected."));
         Heading(T("Исключения приложений","Application exclusions"));
