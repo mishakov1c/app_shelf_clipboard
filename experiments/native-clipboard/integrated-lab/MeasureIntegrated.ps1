@@ -80,19 +80,22 @@ $root=Join-Path $env:RUNNER_TEMP ('iced-lab-'+[Guid]::NewGuid().ToString('N'))
 $writer=New-Object Windows.Forms.Form;$hwnd=$writer.Handle;$last=[uint32]0
 $env:APPSHELF_LAB_OWNER="$PID";$results=[Collections.Generic.List[object]]::new();$script:id=0;$p=$null;$children=[Collections.Generic.List[int]]::new()
 function Record($metric,$value,$unit){$results.Add([pscustomobject]@{metric=$metric;value=$value;unit=$unit});Write-Host "$metric | $value $unit"}
-function ReadExact($s,[int]$n){
+function ReadExact($s,[int]$n,[int]$timeout=15000){
  $b=[byte[]]::new($n);$offset=0
- while($offset -lt $n){$t=$s.ReadAsync($b,$offset,$n-$offset);if(-not $t.Wait(15000)){throw 'IPC timeout'};$got=$t.Result;if($got -eq 0){throw 'IPC EOF'};$offset+=$got}
+ while($offset -lt $n){$t=$s.ReadAsync($b,$offset,$n-$offset);if(-not $t.Wait($timeout)){throw 'IPC timeout'};$got=$t.Result;if($got -eq 0){throw 'IPC EOF'};$offset+=$got}
  return ,$b
 }
-function Request([string]$method,$extra=@{}){
+function Request([string]$method,$extra=@{},[int]$timeout=15000){
  $script:id++;$request=@{id=$script:id;apiVersion=1;method=$method}
  foreach($k in $extra.Keys){$request[$k]=$extra[$k]}
  $bytes=[Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Compress))
  $s=$p.StandardInput.BaseStream;$h=[BitConverter]::GetBytes([uint32]$bytes.Length);$s.Write($h,0,4);$s.Write($bytes,0,$bytes.Length);$s.Flush()
- $o=$p.StandardOutput.BaseStream;$n=[BitConverter]::ToUInt32((ReadExact $o 4),0)
- if($n -lt 1 -or $n -gt 65536){throw 'IPC response length'}
- $r=[Text.Encoding]::UTF8.GetString((ReadExact $o $n))|ConvertFrom-Json
+ $o=$p.StandardOutput.BaseStream
+ try{
+  $n=[BitConverter]::ToUInt32((ReadExact $o 4 $timeout),0)
+  if($n -lt 1 -or $n -gt 65536){throw 'IPC response length'}
+  $r=[Text.Encoding]::UTF8.GetString((ReadExact $o $n $timeout))|ConvertFrom-Json
+ }catch{throw "IPC request '$method' (id $script:id) failed: $_"}
  if($r.id -ne $script:id -or $r.apiVersion -ne 1 -or -not $r.ok){throw "Request $method failed: $($r.error)"}
  return $r
 }
@@ -183,7 +186,11 @@ try{
  $u=OpenHistory 18;CloseUI $u
  Record 'capture continues with UI open and after close' 1 'pass'
  [void](Request 'labStop');$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-STOPPED');Start-Sleep -Milliseconds 350;WaitCount 18
- [void](Request 'labSeed');WaitCount 5000;[void](Request 'labVerify')
+ Write-Host 'CASE prepare 5000-row disposable resource fixture'
+ $seedTime=[Diagnostics.Stopwatch]::StartNew()
+ [void](Request 'labSeed' @{} 60000)
+ Record 'bulk fixture seed' $seedTime.ElapsedMilliseconds 'ms'
+ WaitCount 5000;[void](Request 'labVerify')
  [void](Request 'labRecord')
  $u=OpenHistory 5000;Screenshot $u 'history-5000';Sample 'on window 5000' $u;CloseUI $u
  for($i=0;$i -lt 10;$i++){$u=OpenHistory 5000;CloseUI $u}

@@ -36,9 +36,8 @@ impl Store{
   }}Ok(())
  }
  pub fn seed(&mut self)->Result<(),String>{
-  self.0.clear_text_lab().map_err(|e|e.to_string())?;
-  for i in 0..4996{let v=format!("synthetic-{i:04} {}{}","a".repeat(1800),if i==2345{" unique-marker"}else{""});self.save(&fixture_text(&v))?;}
-  Ok(())
+  let clips=(0..4996).map(|i|fixture_text(&format!("synthetic-{i:04} {}{}","a".repeat(1800),if i==2345{" unique-marker"}else{""})));
+  self.0.seed_text_lab(clips,storage::now_ms()).map_err(|e|e.to_string())
  }
 }
 pub fn capture(h:Hwnd,owner:u32,s:&mut Store)->Result<(),String>{unsafe{

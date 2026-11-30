@@ -163,7 +163,27 @@ impl Store{
  }
  pub fn delete(&mut self,key:&[u8;32])->Result<()>{self.db.execute("DELETE FROM history WHERE digest=?1",[&key[..]])?;Ok(())}
  pub fn clear(&mut self,include_pinned:bool)->Result<()>{self.db.execute(if include_pinned{"DELETE FROM history"}else{"DELETE FROM history WHERE pinned=0"},[])?;Ok(())}
- pub fn clear_text_lab(&mut self)->Result<()>{self.db.execute("DELETE FROM history WHERE formats=1",[])?;Ok(())}
+ // CI-only bulk fixture preparation. Ordinary Save and its per-item transactions are unchanged.
+ pub(crate) fn seed_text_lab(&mut self,clips:impl IntoIterator<Item=Snapshot>,now:i64)->Result<()>{
+  if !crate::allowed(){return Err(Error::Invalid);}
+  self.seed_text_transaction(clips,now)
+ }
+ fn seed_text_transaction(&mut self,clips:impl IntoIterator<Item=Snapshot>,now:i64)->Result<()>{
+  let tx=self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  tx.execute("DELETE FROM history WHERE formats=1 AND pinned=0",[])?;
+  let (mut count,mut bytes):(i64,i64)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM history",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
+  {
+   let mut insert=tx.prepare("INSERT INTO history(digest,source,captured,payload,bytes,summary,formats) VALUES(?1,?2,?3,?4,?5,?6,?7)")?;
+   for clip in clips{
+    if clip.source!="synthetic.exe"||clip.parts.len()!=1||clip.parts[0].format!="unicode"{return Err(Error::Invalid);}
+    let payload=encode(&clip)?;let size=payload.len() as i64;let key=digest(&payload);let (summary,formats)=describe(&clip.parts)?;
+    if formats!=1||count>=self.limits.count||bytes+size>self.limits.bytes{return Err(Error::Invalid);}
+    insert.execute(params![&key[..],clip.source,now,payload,size,summary,formats])?;
+    count+=1;bytes+=size;
+   }
+  }
+  tx.commit()?;Ok(())
+ }
 }
 #[cfg(test)]
 mod tests{
@@ -234,6 +254,19 @@ mod tests{
   db.execute("INSERT INTO history VALUES(1,zeroblob(32),'synthetic.exe',0,X'0102',2,0)",[]).unwrap();drop(db);
   assert!(matches!(Store::open(&t.path(),Limits::default()),Err(Error::Integrity)));
   let db=Connection::open(t.path()).unwrap();assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),1);assert_eq!(db.query_row("SELECT COUNT(*) FROM pragma_table_info('history')",[],|r|r.get::<_,i64>(0)).unwrap(),7);
+ }
+ #[test]fn bulk_fixture_is_atomic(){
+  let t=Temp::new();let mut s=make(&t,3,MAX_PAYLOAD);let keep=text("pinned");let old=text("old");
+  s.save(&keep,0).unwrap();s.set_flag(&key(&keep),true,true).unwrap();s.save(&old,0).unwrap();
+  let a=text("new-a");let b=text("new-b");
+  assert_eq!(s.seed_text_transaction(vec![a.clone(),a.clone()],1),Err(Error::Sql(19)));
+  assert_eq!(s.count().unwrap(),2);assert!(s.read(&key(&old)).unwrap().is_some());
+  assert_eq!(s.seed_text_transaction(vec![a.clone(),b.clone(),text("overflow")],1),Err(Error::Invalid));
+  assert_eq!(s.count().unwrap(),2);assert!(s.read(&key(&old)).unwrap().is_some());
+  s.seed_text_transaction(vec![a.clone(),b.clone()],1).unwrap();
+  assert_eq!(s.count().unwrap(),3);assert!(s.read(&key(&old)).unwrap().is_none());
+  for x in [keep,a,b]{assert_eq!(s.read(&key(&x)).unwrap().unwrap(),x.parts);}
+  integrity(&s);
  }
  #[test]fn real_quota(){
   let t=Temp::new();let mut s=make(&t,MAX_COUNT,MAX_PAYLOAD);
