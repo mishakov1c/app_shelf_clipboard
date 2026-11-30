@@ -50,14 +50,17 @@ pub fn executable(pid:u32)->Option<String>{unsafe{
  normalize(name.rsplit(['\\','/']).next()?)
 }}
 fn foreground_pid()->u32{unsafe{let mut pid=0;let h=GetForegroundWindow();if !h.is_null(){GetWindowThreadProcessId(h,&mut pid);}pid}}
-pub fn permits(policy:&Policy,owner:u32)->bool{
- if !crate::allowed(){return false;}
- let Some(source)=executable(owner)else{return false;};
- if policy.excluded(&source){return false;}
+pub fn check(policy:&Policy,owner:u32)->Result<(),crate::diagnostics::Outcome>{
+ use crate::diagnostics::Outcome as O;
+ if !crate::allowed(){return Err(O::OwnerExcluded);}
+ let Some(source)=executable(owner)else{return Err(O::OwnerUnknown);};
+ if policy.excluded(&source){return Err(O::OwnerExcluded);}
  let foreground=foreground_pid();
- // Match existing WPF semantics: no foreground window is not itself an exclusion.
- // An identified but unreadable foreground process fails closed.
- foreground==0||foreground==owner||executable(foreground).is_some_and(|n|!policy.excluded(&n))
+ if foreground!=0&&foreground!=owner{
+  let Some(name)=executable(foreground)else{return Err(O::ForegroundUnknown);};
+  if policy.excluded(&name){return Err(O::ForegroundExcluded);}
+ }
+ Ok(())
 }
 #[cfg(test)]mod tests{
  use super::*;

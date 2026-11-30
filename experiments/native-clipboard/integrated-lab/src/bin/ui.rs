@@ -2,7 +2,8 @@ use clipboard_integrated_lab::{self as storage,Store,Row,Detail};
 use iced::{Element,Length,Theme,Task};
 use iced::widget::{button,column,container,image,row,scrollable,text,text_input,Column};
 use std::{io::{Read,Write},path::{Path,PathBuf},time::Duration,sync::{mpsc,Mutex,OnceLock}};
-static HOTKEY_RX:OnceLock<Mutex<mpsc::Receiver<(u32,u32)>>>=OnceLock::new();
+type DiagnosticReply=(storage::diagnostics::Diagnostics,bool,bool);
+static HOTKEY_RX:OnceLock<Mutex<mpsc::Receiver<(u32,u32,Option<DiagnosticReply>)>>>=OnceLock::new();
 const HOTKEYS:[u32;5]=[0,0x56,0x42,0x4a,0x48];
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Preferences{dark:bool,preview:bool,width:f32,height:f32}
 fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json"}else if quick{"quick.json"}else{"manager.json"}}
@@ -10,9 +11,9 @@ fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Pre
 const PAGE:usize=100;
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
-struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool}
+struct App{path:PathBuf,en:bool,settings:bool,quick:bool,dark:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
-#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions}
+#[derive(Debug,Clone)]enum Message{Query(String),Filter(usize),Select(i64),Page(i32),Theme,Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
@@ -22,7 +23,7 @@ impl App{
  fn with_path(path:PathBuf,en:bool,settings:bool,quick:bool)->Self{
   let prefs=preferences(&path,settings,quick);
   let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
-  let mut a=Self{path,en,settings,quick,dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false};
+  let mut a=Self{path,en,settings,quick,dark:prefs.dark,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
   a.check_revision();a.reload();a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
@@ -77,8 +78,9 @@ impl App{
   }
  }
  fn read_hotkey_reply(&mut self){
-  if let Some((tag,key))=HOTKEY_RX.get().and_then(|r|r.lock().ok()?.try_recv().ok()){
-   if tag<=1{
+  if let Some((tag,key,diagnostic))=HOTKEY_RX.get().and_then(|r|r.lock().ok()?.try_recv().ok()){
+   if tag==6{self.record_pending=false;if let Some((d,on,fault))=diagnostic{self.diagnostics=Some(d);self.recording=on;self.record_fault=fault;}}
+   else if tag<=1{
     self.hotkey_pending=false;self.hotkey=Some(key);
     if tag==1{self.notice=self.t("Сочетание сохранено","Shortcut saved").into();}
     else{self.error=self.t("Сочетание занято или не удалось сохранить настройку","Shortcut unavailable or settings write failed").into();}
@@ -169,6 +171,7 @@ impl App{
    Message::ToggleRecording=>{if self.settings{return self.update(Message::Recording(!self.recording));}},
    Message::Exclusions(s)=>{if self.settings&&!self.privacy_pending{self.exclusions=s.chars().take(3200).collect();}},
    Message::SaveExclusions=>self.save_exclusions(),
+   Message::Diagnostics(reset)=>self.recording_request(if reset{0x105}else{0x104}),
    Message::FocusExclusions=>{if self.settings&&self.hotkey.is_some(){return iced::widget::text_input::focus(exclusions_id());}},
    Message::Copy(plain)=>self.copy(plain),Message::Export=>self.export(),Message::Hotkey(key)=>self.set_hotkey(key),
    Message::Paste(plain)=>{if self.quick&&self.target.is_some()&&self.paste(plain){self.persist();return iced::window::get_latest().and_then(iced::window::close);}},
@@ -181,6 +184,18 @@ impl App{
   match Store::modify(&self.path,&key,action,value){
    Ok(())=>{self.reload();if let Some(index)=previous.and_then(|k|self.rows.iter().position(|r|r.key==k)){self.page=index/PAGE;self.load_page();self.select(Some(self.rows[index].id));}},
    Err(e)=>self.error=e
+  }
+ }
+ fn outcome_label(&self,o:storage::diagnostics::Outcome)->&'static str{
+  use storage::diagnostics::Outcome::*;
+  match o{
+   Saved=>self.t("Сохранено новых клипов","New clips saved"),Duplicate=>self.t("Повтор существующего клипа","Duplicate clip"),
+   SameSequence=>self.t("Повтор уведомления Windows","Repeated Windows notification"),Changed=>self.t("Буфер изменился до сохранения","Clipboard changed before save"),
+   OwnerUnknown=>self.t("Не определён владелец","Unknown owner"),OwnerExcluded=>self.t("Исключён владелец","Excluded owner"),
+   ForegroundExcluded=>self.t("Исключено активное приложение","Excluded foreground app"),ForegroundUnknown=>self.t("Не определено активное приложение","Unknown foreground app"),
+   PrivateMarker=>self.t("Маркер приватности","Privacy marker"),Unsupported=>self.t("Неподдерживаемый или повреждённый формат","Unsupported or malformed format"),
+   Unavailable=>self.t("Данные недоступны","Data unavailable"),TooLarge=>self.t("Превышен лимит размера","Size limit exceeded"),
+   Busy=>self.t("Буфер занят после повторов","Clipboard busy after retries"),StorageError=>self.t("Ошибка хранения","Storage error")
   }
  }
  fn theme(&self)->Theme{if self.dark{Theme::Dark}else{Theme::Light}}
@@ -206,6 +221,18 @@ impl App{
     if storage::privacy::Policy::load(&self.path).is_err(){body=body.push(text(self.t("Настройки приватности повреждены. Сохраните корректный список.","Privacy settings damaged. Save a valid list.")).size(12));}
     body=body.push(text(self.t("Ctrl+R — запись; Ctrl+E — исключения; Ctrl+S — сохранить","Ctrl+R — recording; Ctrl+E — exclusions; Ctrl+S — save")).size(12));
     body=body.push(text(self.t("Парольные менеджеры и приватные форматы исключаются автоматически.","Password managers and privacy-marked formats are excluded automatically.")).size(12));
+   }
+   if self.hotkey.is_some(){
+    body=body.push(text(self.t("Диагностика записи","Capture diagnostics")).size(20));
+    body=body.push(text(self.t("Только счётчики текущего сеанса и причины. Содержимое буфера не сохраняется в диагностике.","Session counters and reasons only. Diagnostics do not store clipboard contents.")).size(12));
+    let enabled=!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending;
+    body=body.push(row![button(self.t("Обновить диагностику","Refresh diagnostics")).on_press_maybe(enabled.then_some(Message::Diagnostics(false))),button(self.t("Сбросить счётчики","Reset counters")).on_press_maybe(enabled.then_some(Message::Diagnostics(true)))].spacing(8));
+    if let Some(d)=&self.diagnostics{
+     body=body.push(text(format!("{}: {}",self.t("Всего результатов","Total outcomes"),d.total())));
+     for o in storage::diagnostics::Outcome::ALL{body=body.push(text(format!("{}: {}",self.outcome_label(o),d.counts[o as usize])).size(13));}
+     body=body.push(text(self.t("Последние события (сначала новые)","Recent events (newest first)")).size(15));
+     for e in d.recent.iter().rev(){body=body.push(text(format!("{} — {}",e.at,self.outcome_label(e.outcome))).size(12));}
+    }
    }
    body=body.push(text(self.t("Ctrl+1–5 — выбор сочетания","Ctrl+1–5 — select shortcut")).size(12)).push(text(&self.notice)).push(text(&self.error));
    return container(scrollable(body)).padding(20).width(Length::Fill).height(Length::Fill).into();
@@ -261,7 +288,7 @@ fn main()->iced::Result{
  if std::env::var_os("APPSHELF_LAB_HOTKEY_UI").is_some(){
   let (tx,rx)=mpsc::channel();let _=HOTKEY_RX.set(Mutex::new(rx));
   std::thread::spawn(move||{let mut input=std::io::stdin().lock();let mut b=[0u8;8];while input.read_exact(&mut b).is_ok(){
-   let ok=u32::from_le_bytes(b[..4].try_into().unwrap());let key=u32::from_le_bytes(b[4..].try_into().unwrap());if tx.send((ok,key)).is_err(){break;}
+   let tag=u32::from_le_bytes(b[..4].try_into().unwrap());let key=u32::from_le_bytes(b[4..].try_into().unwrap());let diagnostic=if tag==6{if key==0||key>4096{break;}let mut bytes=vec![0;key as usize];if input.read_exact(&mut bytes).is_err(){break;}serde_json::from_slice::<DiagnosticReply>(&bytes).ok()}else{None};if tx.send((tag,key,diagnostic)).is_err(){break;}
   }std::process::exit(0);});
  }else{std::thread::spawn(||{let mut input=std::io::stdin().lock();let mut b=[0u8;1];let _=input.read(&mut b);std::process::exit(0);});}
  let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let prefs=preferences(&path,settings,quick);

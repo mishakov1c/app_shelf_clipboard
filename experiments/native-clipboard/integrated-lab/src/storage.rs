@@ -123,21 +123,22 @@ impl Store{
   tx.execute("DELETE FROM history WHERE pinned=0 AND captured<?1",[now.saturating_sub(self.limits.days*DAY)])?;
   tx.commit()?;Ok(())
  }
- pub fn save(&mut self,clip:&Snapshot,now:i64)->Result<bool>{
+ pub fn save(&mut self,clip:&Snapshot,now:i64)->Result<bool>{Ok(self.save_outcome(clip,now)?.is_some())}
+ pub fn save_outcome(&mut self,clip:&Snapshot,now:i64)->Result<Option<bool>>{
   let payload=encode(clip)?;let size=payload.len() as i64;let key=digest(&payload);
-  if size>self.limits.bytes{return Ok(false);}
+  if size>self.limits.bytes{return Ok(None);}
   let (summary,formats)=describe(&clip.parts)?;
   let tx=self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
   tx.execute("DELETE FROM history WHERE pinned=0 AND captured<?1",[now.saturating_sub(self.limits.days*DAY)])?;
-  if tx.execute("UPDATE history SET captured=?1,source=?2 WHERE digest=?3",params![now,clip.source,&key[..]])?>0{tx.commit()?;return Ok(true);}
+  if tx.execute("UPDATE history SET captured=?1,source=?2 WHERE digest=?3",params![now,clip.source,&key[..]])?>0{tx.commit()?;return Ok(Some(false));}
   let (mut count,mut bytes):(i64,i64)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM history",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
   while count>=self.limits.count||bytes+size>self.limits.bytes{
    let oldest=tx.query_row("SELECT id,bytes FROM history WHERE pinned=0 ORDER BY captured,id LIMIT 1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).optional()?;
-   let Some((id,n))=oldest else{return Ok(false);}; // Transaction drop rolls back pruning and eviction.
+   let Some((id,n))=oldest else{return Ok(None);}; // Transaction drop rolls back pruning and eviction.
    tx.execute("DELETE FROM history WHERE id=?1",[id])?;count-=1;bytes-=n;
   }
   tx.execute("INSERT INTO history(digest,source,captured,payload,bytes,summary,formats) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![&key[..],clip.source,now,payload,size,summary,formats])?;
-  tx.commit()?;Ok(true)
+  tx.commit()?;Ok(Some(true))
  }
  pub fn read(&self,key:&[u8;32])->Result<Option<Vec<Part>>>{
   let row=self.db.query_row("SELECT payload,bytes FROM history WHERE digest=?1",[&key[..]],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,i64>(1)?))).optional()?;

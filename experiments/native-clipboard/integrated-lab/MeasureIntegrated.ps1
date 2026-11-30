@@ -300,6 +300,7 @@ try{
   [void][IntegratedWindow]::SetForegroundWindow($u.MainWindowHandle);Start-Sleep -Milliseconds 150
   if([IntegratedWindow]::GetForegroundWindow() -ne $u.MainWindowHandle){throw 'Excluded plugin foreground unavailable'}
   $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-FOREGROUND-EXCLUDED');Start-Sleep -Milliseconds 600;WaitCount 1
+  $d=(Request 'labStatus').diagnostics;if($d.counts[5] -lt 1 -or $d.counts[6] -lt 1){throw 'Diagnostic exclusions mismatch'}
   Record 'exclude plugin foreground independently of clipboard owner' 1 'pass'
   CloseUI $u;ActivateWriter
   [void](Request 'labStop')
@@ -550,6 +551,9 @@ try{
    Record "reject $kind" 1 'pass'
   }
   $status=Request 'labStatus';if(-not $status.recording -or $status.captureError){throw 'Format policy stopped capture'}
+  $d=$status.diagnostics
+  if($d.counts[0] -ne 8 -or $d.counts[1] -lt 1 -or $d.counts[8] -lt 2 -or $d.counts[9] -lt 1 -or $d.recent.Count -gt 12){throw 'Diagnostic outcome counters mismatch'}
+  Record 'diagnostic saved, duplicate, privacy and unsupported counters' 1 'pass'
   [void](Request 'labVerifyFormats')
   [void](Request 'labStop');[void](Request 'shutdown')
   if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Format host shutdown failed'}

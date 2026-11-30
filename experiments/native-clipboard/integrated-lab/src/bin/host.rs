@@ -187,6 +187,13 @@ impl UiChild{
   }
   self.0=Some(child);Ok(pid)
  }
+ fn diagnostics_reply(&mut self,d:&storage::diagnostics::Diagnostics,recording:bool,fault:bool){
+  if let Some(input)=self.0.as_mut().and_then(|c|c.stdin.as_mut()){
+   if let Ok(bytes)=serde_json::to_vec(&(d,recording,fault)){
+    if bytes.len()<=4096{let mut b=[0u8;8];b[..4].copy_from_slice(&6u32.to_le_bytes());b[4..].copy_from_slice(&(bytes.len() as u32).to_le_bytes());let _=input.write_all(&b).and_then(|_|input.write_all(&bytes)).and_then(|_|input.flush());}
+   }
+  }
+ }
  fn reply(&mut self,tag:u32,key:u32){
   if let Some(input)=self.0.as_mut().and_then(|c|c.stdin.as_mut()){
    let mut b=[0u8;8];b[..4].copy_from_slice(&tag.to_le_bytes());b[4..].copy_from_slice(&key.to_le_bytes());let _=input.write_all(&b).and_then(|_|input.flush());
@@ -240,6 +247,7 @@ fn main(){
   let controls=owner.is_some()||(storage::CANDIDATE&&!storage::lab_allowed());
   let general=storage::CANDIDATE||std::env::var("APPSHELF_LAB_GENERAL").as_deref()==Ok("1");
   let mut hotkey=0u32;let mut hotkey_id=0x41i32;
+  let mut diagnostics=storage::diagnostics::Diagnostics::default();
   let mut policy=storage::privacy::Policy::default();let mut recording=false;let mut capture_error=false;let mut store:Option<Store>=None;let mut last_sequence=storage::clipboard_sequence();
   let mut msg:Msg=std::mem::zeroed();
   loop{
@@ -253,7 +261,9 @@ fn main(){
     if let Ok((pid,key,names))=ui_rx.try_recv(){
      if controls&&session.started&&settings.pid().ok()==Some(pid){
       if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){
-       if key==0x103{
+       if key==0x104{settings.diagnostics_reply(&diagnostics,recording,capture_error);}
+       else if key==0x105{diagnostics=Default::default();settings.diagnostics_reply(&diagnostics,recording,capture_error);}
+       else if key==0x103{
         let ok=names.and_then(|n|storage::privacy::Policy::checked(n).ok()).is_some_and(|next|{
          if next.save(path).is_err(){return false;}policy=next;last_sequence=storage::clipboard_sequence();true
         });
@@ -271,7 +281,7 @@ fn main(){
     continue;
    }
    if msg.message==0x0113&&msg.hwnd==dispatcher&&msg.wparam==0x4141{
-    if let Some(s)=store.as_mut(){if s.maintain().is_err(){stop_recording(dispatcher,&mut recording);capture_error=true;}}
+    if let Some(s)=store.as_mut(){if s.maintain().is_err(){stop_recording(dispatcher,&mut recording);capture_error=true;diagnostics.add(storage::diagnostics::Outcome::StorageError);}}
     continue;
    }
    if msg.message==0x031d && msg.hwnd==dispatcher && recording{
@@ -283,13 +293,13 @@ fn main(){
       // Bounded retry only for a busy clipboard; never process a different sequence.
       for attempt in 0..5{
        match storage::capture(dispatcher,pid,seq,s,general,&policy){
-        Ok(false)=>break,
-        Ok(true)=>{if attempt<4{thread::sleep(Duration::from_millis(20));}},
-        Err(_)=>{RemoveClipboardFormatListener(dispatcher);recording=false;capture_error=true;break;}
+        Ok(storage::diagnostics::Outcome::Busy) if attempt<4=>{thread::sleep(Duration::from_millis(20));},
+        Ok(outcome)=>{diagnostics.add(outcome);break;},
+        Err(_)=>{diagnostics.add(storage::diagnostics::Outcome::StorageError);RemoveClipboardFormatListener(dispatcher);recording=false;capture_error=true;break;}
        }
       }
      }
-    }
+    }else{diagnostics.add(storage::diagnostics::Outcome::SameSequence);}
     continue;
    }
    if msg.message!=REQUEST||msg.hwnd!=dispatcher{TranslateMessage(&msg);DispatchMessageW(&msg);continue;}
@@ -351,7 +361,7 @@ fn main(){
      Action::VerifyFormats=>{store.as_ref().ok_or("no database")?.verify_formats()?;},
      Action::VerifyGeneral=>{if !general{return Err("General lab mode disabled".into());}store.as_ref().ok_or("no database")?.verify_general()?;},
      Action::Seed=>{if recording{return Err("stop before seed".into());}store.as_mut().ok_or("no database")?.seed()?;},
-     Action::Status=>{response["historyPid"]=json!(history.pid()?);response["settingsPid"]=json!(settings.pid()?);response["quickPid"]=json!(quick.pid()?);response["hotkey"]=json!(hotkey);response["recording"]=json!(recording);response["captureError"]=json!(capture_error);},
+     Action::Status=>{response["historyPid"]=json!(history.pid()?);response["settingsPid"]=json!(settings.pid()?);response["quickPid"]=json!(quick.pid()?);response["hotkey"]=json!(hotkey);response["recording"]=json!(recording);response["captureError"]=json!(capture_error);response["diagnostics"]=json!(diagnostics);},
      _=>{}
     }Ok(())
    })();
