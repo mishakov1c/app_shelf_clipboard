@@ -50,7 +50,7 @@ fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
 struct App{manager_link:bool,manager_pending:bool,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
-#[derive(Debug,Clone)]enum Message{OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
+#[derive(Debug,Clone)]enum Message{OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
@@ -269,7 +269,6 @@ impl App{
    Message::FavoriteSelected=>{if !self.settings&&!self.quick&&self.confirm.is_none(){if let Some(r)=self.rows.iter().find(|r|Some(r.id)==self.selected){let (k,v)=(r.key,!r.favorite);self.modify(k,1,v);}}},
    Message::AskDelete=>{if !self.settings&&!self.quick&&self.confirm.is_none(){if let Some(k)=self.selected_key(){self.confirm=Some(Confirm::Delete(k));}}},
    Message::AskClear(all)=>{if !self.settings&&!self.quick&&self.confirm.is_none(){self.confirm=Some(Confirm::Clear(all));}},
-   Message::ConfirmEnter=>{if self.confirm.is_some(){return self.update(Message::Apply);}},
    Message::Escape=>{if self.confirm.is_some(){self.confirm=None;}else if self.context.is_some(){self.context=None;}else{return self.update(Message::Close);}},
    Message::Shortcut(n)=>{if self.settings{if let Some(key)=HOTKEYS.get(n as usize){self.set_hotkey(*key);}}},
    Message::Recording(on)=>{self.error.clear();self.recording_request(if on{0x100}else{0x101});},
@@ -532,7 +531,7 @@ fn main()->iced::Result{
   send(&mut a,Message::Filter(7));assert_eq!(a.rows.len(),1);
   send(&mut a,Message::Filter(8));assert_eq!(a.rows.len(),1);
   send(&mut a,Message::Format("html".into()));assert!(a.detail.as_ref().unwrap().body.contains("<b>mixed</b>"));
-  send(&mut a,Message::Format("dib".into()));assert!(a.preview.is_some());assert_eq!(a.detail.as_ref().unwrap().image_size,Some((2,2)));assert!(a.detail.as_ref().unwrap().rgba.is_none());
+  send(&mut a,Message::Format("dib".into()));assert!(a.preview.is_some());assert_eq!(a.detail.as_ref().unwrap().image_size,Some((1,1)));assert!(a.detail.as_ref().unwrap().rgba.is_none());
   send(&mut a,Message::Export);let export=std::fs::read_dir(path.parent().unwrap()).unwrap().filter_map(Result::ok).find(|e|e.file_name().to_string_lossy().starts_with("export-")).unwrap();
   let png=std::fs::read(export.path()).unwrap();assert_eq!(&png[16..24],&[0,0,0,1,0,0,0,1]);
   send(&mut a,Message::Filter(6));assert_eq!(a.rows.len(),1);
@@ -545,11 +544,11 @@ fn main()->iced::Result{
   assert!(db.save(&clip("new-entry"),now+5).unwrap());send(&mut a,Message::Tick);
   assert_eq!(a.rows.len(),5);assert_eq!(a.selected_key(),Some(key));
   send(&mut a,Message::AskDelete);send(&mut a,Message::Escape);assert_eq!(db.count().unwrap(),5);
-  send(&mut a,Message::AskClear(false));send(&mut a,Message::ConfirmEnter);assert_eq!(db.count().unwrap(),1);assert_eq!(a.selected_key(),Some(key));
+  send(&mut a,Message::AskClear(false));send(&mut a,Message::Enter(false));assert_eq!(db.count().unwrap(),1);assert_eq!(a.selected_key(),Some(key));
   a.prefs.dark=false;a.prefs.split=0.61;send(&mut a,Message::TogglePreview);send(&mut a,Message::Resized(iced::Size::new(1000.0,700.0)));send(&mut a,Message::Tick);
   drop(a);let mut reopened=App::with_path(path.clone(),false,false,false);
   assert!(!reopened.show_preview&&reopened.prefs.dark);assert_eq!(reopened.prefs.width,1000.0);assert_eq!(reopened.prefs.height,700.0);assert_eq!(reopened.prefs.split,0.61);
-  send(&mut reopened,Message::AskClear(true));send(&mut reopened,Message::ConfirmEnter);assert_eq!(db.count().unwrap(),0);
+  send(&mut reopened,Message::AskClear(true));send(&mut reopened,Message::Enter(false));assert_eq!(db.count().unwrap(),0);
   drop(reopened);drop(db);std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
  }
 }
