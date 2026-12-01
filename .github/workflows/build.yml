@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mishakov1c/app_shelf
-          ref: 7fb75ca2cf201d27851fe04244776cf141faf73b
+          ref: 9701bf926230b401be6593d68641feffb8b01a36
           path: host
           persist-credentials: false
       - name: Build separate host and Iced UI
