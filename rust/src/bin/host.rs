@@ -82,6 +82,11 @@ fn write_frame(w:&mut impl Write,v:&Value)->io::Result<()>{
 }
 fn field<'a>(m:&'a Map<String,Value>,k:&str)->Option<&'a str>{m.get(k)?.as_str()}
 fn localized(en:bool,ru:&'static str,english:&'static str)->&'static str{if en{english}else{ru}}
+fn clipboard_widgets(en:bool,recording:bool,capture_error:bool)->Value{
+ let title=localized(en,"Буфер обмена","Clipboard");
+ let state=if capture_error{localized(en,"Ошибка записи","Recording error")}else if recording{localized(en,"Запись","Recording")}else{localized(en,"Пауза","Paused")};
+ json!([{"id":"clipboard","title":title,"kind":"indicator","elements":[{"type":"text","label":state},{"type":"action","label":localized(en,"История","History"),"commandId":"open"}]}])
+}
 struct Session{last_id:i64,greeted:bool,started:bool,en:bool,path:Option<PathBuf>}
 impl Session {
  fn accept(&mut self,m:&Map<String,Value>)->Option<(Value,Action)>{
@@ -341,11 +346,7 @@ fn main(){
       let configured_history=storage::preferences::load::<u32>(path,"history-hotkey.json").unwrap_or(if storage::CANDIDATE{0x48}else{0});
       if history_hotkey==0&&matches!(configured_history,0x56|0x42|0x4a|0x48)&&configured_history!=hotkey&&RegisterHotKey(dispatcher,history_hotkey_id,0x4006,configured_history)!=0{history_hotkey=configured_history;}
      },
-     Action::Widgets=>{
-      let title=localized(session.en,"Буфер обмена","Clipboard");
-      let state=if capture_error{localized(session.en,"Ошибка записи","Recording error")}else if recording{localized(session.en,"Запись","Recording")}else{localized(session.en,"Пауза","Paused")};
-      response["widgets"]=json!([{"id":"clipboard","title":title,"kind":"indicator","elements":[{"type":"text","label":format!("{title} · {state}")},{"type":"action","label":localized(session.en,"История","History"),"commandId":"open"}]}]);
-     },
+     Action::Widgets=>{response["widgets"]=clipboard_widgets(session.en,recording,capture_error);},
      Action::History|Action::Settings|Action::Quick=>{
       if !lab_path(path){return Err("invalid lab path".into());}
       let ctx=UiContext{dispatcher:handle,tx:&ui_tx,hotkey,history_hotkey,settings_enabled:controls&&session.started,target:None,recording};
@@ -408,5 +409,16 @@ fn main(){
  use super::*;
  fn frame(s:&str)->Vec<u8>{let mut b=(s.len() as u32).to_le_bytes().to_vec();b.extend(s.as_bytes());b}
  #[test] fn framing(){let b=frame(r#"{"id":1,"apiVersion":1,"method":"ping"}"#);assert!(read_frame(&mut &b[..]).unwrap().is_some());assert!(read_frame(&mut &[][..]).unwrap().is_none());for b in [vec![0;4],65537u32.to_le_bytes().to_vec(),vec![8,0,0,0,b'{'],frame(r#"{"id":1,"id":2}"#),frame("[]"),frame("{\"x\":1} garbage")]{assert!(read_frame(&mut &b[..]).is_err());}}
+ #[test] fn compact_indicator_localized_states(){
+  for (en,title,on,off,error) in [(true,"Clipboard","Recording","Paused","Recording error"),(false,"Буфер обмена","Запись","Пауза","Ошибка записи")]{
+   for (recording,fault,state) in [(true,false,on),(false,false,off),(true,true,error),(false,true,error)]{
+    let w=clipboard_widgets(en,recording,fault);
+    assert_eq!(w[0]["title"].as_str(),Some(title));
+    assert_eq!(w[0]["elements"][0]["label"].as_str(),Some(state));
+    assert_eq!(w[0]["elements"][1]["commandId"].as_str(),Some("open"));
+    assert_eq!(w[0]["id"].as_str(),Some("clipboard"));
+   }
+  }
+ }
  #[test] fn response(){let mut b=Vec::new();write_frame(&mut b,&json!({"id":1})).unwrap();assert_eq!(u32::from_le_bytes(b[..4].try_into().unwrap()) as usize,b.len()-4);}
 }

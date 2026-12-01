@@ -279,12 +279,12 @@ try{
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
  if($CandidateOnly){
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.1';locale='en-US';dataDirectory=$root})
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.2';locale='en-US';dataDirectory=$root})
   [void](Request 'startBackground')
   $db=Join-Path $root 'history.sqlite'
   if(-not(Test-Path $db)){throw 'Enabled candidate did not start recording'}
   $widgets=(Request 'getWidgets').widgets
-  if($widgets.Count -ne 1 -or $widgets[0].id -ne 'clipboard' -or $widgets[0].kind -ne 'indicator' -or $widgets[0].elements[1].commandId -ne 'open' -or $widgets[0].elements[0].label -notmatch 'Recording'){throw 'Candidate indicator incorrect'}
+  if($widgets.Count -ne 1 -or $widgets[0].id -ne 'clipboard' -or $widgets[0].kind -ne 'indicator' -or $widgets[0].elements[1].commandId -ne 'open' -or $widgets[0].elements[0].label -cne 'Recording'){throw 'Candidate indicator incorrect'}
   foreach($method in @('labRecord','labSeed','labStatus','labPrivacy','labPaste','labInspect')){
    $rejected=$false;try{[void](Request $method)}catch{if($_.Exception.Message -match 'Unsupported command'){$rejected=$true}else{throw}}
    if(-not $rejected){throw 'Candidate accepted laboratory command'}
@@ -309,27 +309,27 @@ try{
   [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
   if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate settings foreground unavailable'}
   [IntegratedWindow]::Chord(0x52,$false);Start-Sleep -Milliseconds 2200
-  if((Request 'getWidgets').widgets[0].elements[0].label -notmatch 'Paused'){throw 'Candidate pause failed'}
+  if((Request 'getWidgets').widgets[0].elements[0].label -cne 'Paused'){throw 'Candidate pause failed'}
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PAUSED');Start-Sleep -Milliseconds 600
   $u=OpenHistory 2;CloseUI $u
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.2';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 2;CloseUI $u
-  if((Request 'getWidgets').widgets[0].elements[0].label -notmatch 'Paused'){throw 'Pause lost on restart'}
+  if((Request 'getWidgets').widgets[0].elements[0].label -cne 'Paused'){throw 'Pause lost on restart'}
   $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Settings'
   [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
   if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate resume foreground unavailable'}
   [IntegratedWindow]::Chord(0x52,$false);Start-Sleep -Milliseconds 2200
-  if((Request 'getWidgets').widgets[0].elements[0].label -notmatch 'Recording'){throw 'Resume failed'}
+  if((Request 'getWidgets').widgets[0].elements[0].label -cne 'Recording'){throw 'Resume failed'}
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-RESUMED');Start-Sleep -Milliseconds 600
   $u=OpenHistory 3;CloseUI $u
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate restart shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.2';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AUTO-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 4;CloseUI $u
   # Actual package keyboard paste: isolated test writer only.
