@@ -479,8 +479,13 @@ try{
   do{$active=(Request 'labStatus').hotkey;if($active -eq 0x4A){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
   if($active -ne 0x4A){throw 'Settings UI registration failed'}
   if((Get-Content -Raw (Join-Path $root 'hotkey.json')|ConvertFrom-Json) -ne 0x4A){throw 'Settings persistence failed'}
-  ActivateUI $s;[IntegratedWindow]::Chord(0x74,$false);Start-Sleep -Milliseconds 2300
-  if((Request 'labStatus').historyHotkey -ne 0x48){throw 'Settings history shortcut registration failed'}
+  # Host state changes before the UI has processed its acknowledgement.
+  # Let the settings UI consume it before issuing a separate command.
+  Start-Sleep -Milliseconds 2300
+  ActivateUI $s;[IntegratedWindow]::Chord(0x74,$false)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  do{$active=(Request 'labStatus').historyHotkey;if($active -eq 0x48){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
+  if($active -ne 0x48){throw "Settings history shortcut registration failed: active=$active"}
   if((Get-Content -Raw (Join-Path $root 'history-hotkey.json')|ConvertFrom-Json) -ne 0x48){throw 'Settings history shortcut persistence failed'}
   [void](Request 'labStop');[void](Request 'shutdown')
   if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Manager host shutdown failed'}
