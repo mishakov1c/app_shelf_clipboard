@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   promote:
-    if: github.event.head_commit.message == 'release: ClipboardPlugin 0.5.5 stable'
+    if: ${{ github.event.head_commit.message == 'release: ClipboardPlugin 0.5.5 stable' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
