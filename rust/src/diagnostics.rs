@@ -24,10 +24,13 @@ pub fn classify_marker(size:Result<usize,()>,read:impl FnOnce()->Result<[u8;4],(
  }
 }
 pub fn marker(index:usize,state:MarkerState){MARKERS.with(|v|v.borrow_mut()[index]=state);}
-pub fn check_markers(mut read:impl FnMut(usize)->Result<MarkerState,Outcome>)->Result<(),Outcome>{
+#[cfg(test)]pub fn check_markers(read:impl FnMut(usize)->Result<MarkerState,Outcome>)->Result<(),Outcome>{check_markers_for_source(false,read)}
+pub fn check_markers_for_source(rdp:bool,mut read:impl FnMut(usize)->Result<MarkerState,Outcome>)->Result<(),Outcome>{
  for (index,name) in MARKER_NAMES.into_iter().enumerate(){
   let state=match read(index){Ok(state)=>state,Err(outcome)=>{marker(index,MarkerState::ReadError);return Err(outcome)}};
   marker(index,state);
+  // Only a verified transport can bypass the explicit history-deny DWORD.
+  if rdp&&index==0&&state==MarkerState::Deny{reason("rdp_history_override");continue;}
   if !state.allows(){reason(name);return Err(Outcome::PrivateMarker);}
  }
  Ok(())
@@ -39,6 +42,7 @@ fn take_markers()->Option<[MarkerState;2]>{MARKERS.with(|v|{
 pub fn reason(s:&str){REASON.with(|v|*v.borrow_mut()=Some(s.chars().scan(0usize,|n,c|{*n+=c.len_utf8();(*n<=120).then_some(c)}).collect()));}
 pub fn clear_reason(){REASON.with(|v|{v.borrow_mut().take();});take_markers();take_omitted();}
 fn take_reason()->Option<String>{REASON.with(|v|v.borrow_mut().take())}
+pub fn used_rdp_override()->bool{REASON.with(|v|v.borrow().as_deref()==Some("rdp_history_override"))}
 #[derive(Debug,Clone,Copy,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum Outcome{Saved,Duplicate,SameSequence,Changed,OwnerUnknown,OwnerExcluded,ForegroundExcluded,ForegroundUnknown,PrivateMarker,Unsupported,Unavailable,TooLarge,Busy,StorageError}
@@ -48,7 +52,7 @@ pub struct Event{pub at:i64,pub outcome:Outcome,#[serde(default,skip_serializing
 #[derive(Debug,Clone,Default,serde::Serialize,serde::Deserialize)]
 pub struct Diagnostics{pub counts:[u64;14],pub recent:Vec<Event>,pub changed_retries:u64,pub recovered_after_change:u64}
 impl Diagnostics{
- pub fn add(&mut self,o:Outcome){let n=o as usize;self.counts[n]=self.counts[n].saturating_add(1);if self.recent.len()>=12{self.recent.remove(0);}let detail=take_reason();let detail=if matches!(o,Outcome::OwnerExcluded|Outcome::ForegroundExcluded|Outcome::PrivateMarker){detail}else{None};self.recent.push(Event{at:crate::storage::now_ms(),outcome:o,detail,markers:take_markers(),omitted:take_omitted()});}
+ pub fn add(&mut self,o:Outcome){let n=o as usize;self.counts[n]=self.counts[n].saturating_add(1);if self.recent.len()>=12{self.recent.remove(0);}let detail=take_reason();let detail=if matches!(o,Outcome::OwnerExcluded|Outcome::ForegroundExcluded|Outcome::PrivateMarker|Outcome::OwnerUnknown)||matches!(o,Outcome::Saved|Outcome::Duplicate)&&detail.as_deref()==Some("rdp_history_override"){detail}else{None};self.recent.push(Event{at:crate::storage::now_ms(),outcome:o,detail,markers:take_markers(),omitted:take_omitted()});}
  pub fn total(&self)->u64{self.counts.iter().fold(0u64,|a,b|a.saturating_add(*b))}
 }
 // Each attempt samples a new independently validated clipboard snapshot.
@@ -56,7 +60,7 @@ pub fn retry_capture<E>(d:&mut Diagnostics,mut capture:impl FnMut(bool)->Result<
  let mut changed=false;
  for attempt in 0..5{
   clear_reason();let o=capture(attempt==4)?;
-  if attempt<4&&matches!(o,Outcome::Busy|Outcome::Changed|Outcome::Unavailable){
+  if attempt<4&&matches!(o,Outcome::Busy|Outcome::Changed|Outcome::Unavailable|Outcome::OwnerUnknown){
    if o==Outcome::Changed{changed=true;d.changed_retries=d.changed_retries.saturating_add(1);}
    delay();continue;
   }
@@ -67,6 +71,25 @@ pub fn retry_capture<E>(d:&mut Diagnostics,mut capture:impl FnMut(bool)->Result<
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn verified_rdp_history_override_is_narrow(){
+  for rdp in [false,true]{
+   for first in [MarkerState::Absent,MarkerState::Allow,MarkerState::Deny,MarkerState::InvalidValue,MarkerState::InvalidSize,MarkerState::ReadError]{
+    for second in [MarkerState::Absent,MarkerState::Allow,MarkerState::Deny,MarkerState::InvalidValue,MarkerState::InvalidSize,MarkerState::ReadError]{
+     clear_reason();let result=check_markers_for_source(rdp,|i|Ok([first,second][i]));
+     assert_eq!(result.is_ok(),(first.allows()||rdp&&first==MarkerState::Deny)&&second.allows());
+     if result.is_ok()&&rdp&&first==MarkerState::Deny{assert!(used_rdp_override());let mut d=Diagnostics::default();d.add(Outcome::Saved);assert_eq!(d.recent[0].detail.as_deref(),Some("rdp_history_override"));}
+    }
+   }
+  }
+ }
+ #[test]fn unknown_owner_retry_is_bounded_and_categorical(){
+  let mut d=Diagnostics::default();let mut tries=0;let mut waits=0;
+  let result=retry_capture(&mut d,|_|{tries+=1;reason("owner_window_missing");Ok::<_,()>(Outcome::OwnerUnknown)},||waits+=1).unwrap();
+  d.add(result);assert_eq!(tries,5);assert_eq!(waits,4);assert_eq!(d.recent[0].detail.as_deref(),Some("owner_window_missing"));
+  let mut tries=0;
+  assert_eq!(retry_capture(&mut d,|_|{tries+=1;Ok::<_,()>(if tries==1{Outcome::OwnerUnknown}else{Outcome::Saved})},||{}).unwrap(),Outcome::Saved);
+  assert_eq!(tries,2);
+ }
  #[test]fn marker_categories_preserve_fail_closed_policy(){
   assert!(MarkerState::Absent.allows());assert!(MarkerState::Allow.allows());
   for (bytes,want) in [([0,0,0,0],MarkerState::Deny),([1,0,0,0],MarkerState::Allow),([2,0,0,0],MarkerState::InvalidValue),([255;4],MarkerState::InvalidValue)]{

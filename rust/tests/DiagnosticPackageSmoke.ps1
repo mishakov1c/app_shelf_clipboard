@@ -35,7 +35,7 @@ try{
  }finally{$zip.Dispose()}
  [IO.Compression.ZipFile]::ExtractToDirectory($packagePath,(Join-Path $root 'package'))
  $manifest=Get-Content -Raw -Encoding UTF8 (Join-Path $root 'package/plugin.json')|ConvertFrom-Json
- if($manifest.id -ne 'mishakov1c.clipboard' -or $manifest.version -ne '0.5.3'){throw 'Unexpected candidate manifest'}
+ if($manifest.id -ne 'mishakov1c.clipboard' -or $manifest.version -ne '0.5.4'){throw 'Unexpected candidate manifest'}
  foreach($locale in @('ru-RU','en-US')){
   $data=Join-Path $root ($locale+'/Plugins/Data/mishakov1c.clipboard')
   New-Item -ItemType Directory -Path $data|Out-Null

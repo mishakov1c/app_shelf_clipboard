@@ -12,7 +12,7 @@ pub mod window_focus;
 use diagnostics::Outcome;
 pub const CANDIDATE:bool=cfg!(feature="candidate");
 pub const CANDIDATE_ID:&str="mishakov1c.clipboard";
-pub const CANDIDATE_VERSION:&str="0.5.3";
+pub const CANDIDATE_VERSION:&str="0.5.4";
 pub const TEST_BUILD_ID:&str=CANDIDATE_VERSION;
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
@@ -147,7 +147,8 @@ fn read_snapshot(owner:u32,expected:u32,general:bool,partial:bool)->Result<Snaps
  for name in ["ExcludeClipboardContentFromMonitorProcessing","Clipboard Viewer Ignore","ClipboardViewerIgnore","KeePassClipboard"]{
   if available(registered(name).ok_or(Outcome::Unavailable)?){diagnostics::reason(name);return Err(Outcome::PrivateMarker);}
  }
- diagnostics::check_markers(|index|registered(diagnostics::MARKER_NAMES[index]).map(marker_state).ok_or(Outcome::Unavailable))?;
+ let rdp=CANDIDATE&&!lab_allowed()&&privacy::verified_rdp_owner(owner);
+ diagnostics::check_markers_for_source(rdp,|index|registered(diagnostics::MARKER_NAMES[index]).map(marker_state).ok_or(Outcome::Unavailable))?;
  let mut parts=Vec::new();let mut remaining=FORMAT_BUDGET;
  let html=registered("HTML Format").ok_or(Outcome::Unavailable)?;let rtf=registered("Rich Text Format").ok_or(Outcome::Unavailable)?;let png=registered("PNG").ok_or(Outcome::Unavailable)?;
  for (id,name,wide) in [(13,"unicode",true),(html,"html",false),(rtf,"rtf",false)]{
@@ -222,7 +223,10 @@ impl Store{
 // Busy/changed/unavailable snapshots are retried by the caller. Policy, malformed
 // formats and size failures remain terminal; only the final attempt may omit unavailable data.
 pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool,policy:&privacy::Policy,partial:bool)->Result<Outcome,String>{
- if owner==0{return Ok(Outcome::OwnerUnknown);}
+ if owner==0{
+  diagnostics::reason(if unsafe{GetClipboardOwner()}.is_null(){"owner_window_missing"}else{"owner_pid_unavailable"});
+  return Ok(Outcome::OwnerUnknown);
+ }
  if owner_pid()!=owner||sequence()!=expected{return Ok(Outcome::Changed);}
  if !allowed()||!capture_owner_allowed(owner){return Ok(Outcome::OwnerExcluded);}
  if let Err(e)=privacy::check(policy,owner){return Ok(e);}
@@ -231,7 +235,8 @@ pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool,policy:&p
  let mut clip=match clip{Ok(v)=>v,Err(e)=>return Ok(e)};
  if owner_pid()!=owner||sequence()!=expected{return Ok(Outcome::Changed);}
  if let Err(e)=privacy::check(policy,owner){return Ok(e);}
- if CANDIDATE{let Some(name)=privacy::executable(owner)else{return Ok(Outcome::OwnerUnknown);};clip.source=name;}
+ if diagnostics::used_rdp_override()&&!privacy::verified_rdp_owner(owner){return Ok(Outcome::Changed);}
+ if CANDIDATE{let Some(name)=privacy::executable(owner)else{diagnostics::reason("owner_process_unavailable");return Ok(Outcome::OwnerUnknown);};clip.source=name;}
  s.save(&clip)
 }
 

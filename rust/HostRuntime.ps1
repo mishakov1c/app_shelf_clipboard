@@ -228,7 +228,7 @@ public static class ClipboardHostTests
     }
 }
 '@
-    if($Candidate){$harness=$harness.Replace('const string Id = "mishakov1c.clipboard.icedlab", Version = "0.0.1";', 'const string Id = "mishakov1c.clipboard", Version = "0.5.3";')}
+    if($Candidate){$harness=$harness.Replace('const string Id = "mishakov1c.clipboard.icedlab", Version = "0.0.1";', 'const string Id = "mishakov1c.clipboard", Version = "0.5.4";')}
     $sources = @(
         [IO.File]::ReadAllText((Join-Path $HostSourceDirectory 'PluginProtocol.cs')),
         [IO.File]::ReadAllText((Join-Path $HostSourceDirectory 'PluginPackages.cs')),
