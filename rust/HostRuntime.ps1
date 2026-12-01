@@ -144,7 +144,7 @@ public static class ClipboardHostTests
             Assert(!store.BackupDataEnabled(Id), "Implicit backup consent");
             var manifest = store.ReadInstalled(Id);
             Assert(manifest.ApiVersion == 1 && manifest.Version == Version &&
-                manifest.Capabilities.Length == 4 && manifest.BackupFiles == null, "Unexpected manifest");
+                manifest.Capabilities.Length == 5 && manifest.BackupFiles == null, "Unexpected manifest");
             if (manifest.Id == "mishakov1c.clipboard")
                 Assert(manifest.Update != null && manifest.Update.Provider == "github" &&
                     manifest.Update.Repository == "mishakov1c/app_shelf_clipboard", "Missing canonical update source");
@@ -218,7 +218,7 @@ public static class ClipboardHostTests
     }
 }
 '@
-    if($Candidate){$harness=$harness.Replace('const string Id = "mishakov1c.clipboard.icedlab", Version = "0.0.1";', 'const string Id = "mishakov1c.clipboard", Version = "0.4.0";')}
+    if($Candidate){$harness=$harness.Replace('const string Id = "mishakov1c.clipboard.icedlab", Version = "0.0.1";', 'const string Id = "mishakov1c.clipboard", Version = "0.4.1";')}
     $sources = @(
         [IO.File]::ReadAllText((Join-Path $HostSourceDirectory 'PluginProtocol.cs')),
         [IO.File]::ReadAllText((Join-Path $HostSourceDirectory 'PluginPackages.cs')),

@@ -10,7 +10,8 @@ type Handle=*mut c_void;
  fn GetForegroundWindow()->Handle;
  fn GetWindowThreadProcessId(h:Handle,pid:*mut u32)->u32;
 }
-const BUILTIN:&[&str]=&["keepass.exe","keepassxc.exe","1password.exe","bitwarden.exe","clipboardplugin.exe","clipboard_integrated_host.exe","clipboard_integrated_ui.exe"];
+const BUILTIN:&[&str]=&["keepass.exe","keepassxc.exe","1password.exe","bitwarden.exe"];
+const OWN_RESTORE_SOURCES:&[&str]=&["clipboardplugin.exe","clipboard_integrated_host.exe"];
 #[derive(Clone,Debug,Default,serde::Serialize,serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy{pub exclusions:Vec<String>}
@@ -54,11 +55,11 @@ pub fn check(policy:&Policy,owner:u32)->Result<(),crate::diagnostics::Outcome>{
  use crate::diagnostics::Outcome as O;
  if !crate::allowed(){return Err(O::OwnerExcluded);}
  let Some(source)=executable(owner)else{return Err(O::OwnerUnknown);};
- if policy.excluded(&source){return Err(O::OwnerExcluded);}
+ if policy.excluded(&source)||OWN_RESTORE_SOURCES.contains(&source.as_str()){crate::diagnostics::reason(&source);return Err(O::OwnerExcluded);}
  let foreground=foreground_pid();
  if foreground!=0&&foreground!=owner{
   let Some(name)=executable(foreground)else{return Err(O::ForegroundUnknown);};
-  if policy.excluded(&name){return Err(O::ForegroundExcluded);}
+  if policy.excluded(&name){crate::diagnostics::reason(&name);return Err(O::ForegroundExcluded);}
  }
  Ok(())
 }
@@ -66,7 +67,7 @@ pub fn check(policy:&Policy,owner:u32)->Result<(),crate::diagnostics::Outcome>{
  use super::*;
  #[test]fn normalized_names_and_builtin(){
   let p=Policy::checked(vec![" PWSH.EXE ".into(),"pwsh.exe".into(),"my app.exe".into()]).unwrap();
-  assert_eq!(p.exclusions,vec!["my app.exe","pwsh.exe"]);assert!(p.excluded("PwSh.Exe"));assert!(p.excluded("KeePassXC.exe"));assert!(!p.excluded("notepad.exe"));
+  assert_eq!(p.exclusions,vec!["my app.exe","pwsh.exe"]);assert!(p.excluded("PwSh.Exe"));assert!(p.excluded("KeePassXC.exe"));assert!(!p.excluded("notepad.exe"));assert!(!p.excluded("clipboard_integrated_ui.exe"));assert!(!p.excluded("clipboard_integrated_host.exe"));assert!(Policy::checked(vec!["clipboard_integrated_ui.exe".into()]).unwrap().excluded("clipboard_integrated_ui.exe"));
   for name in ["","foo","C:\\secret.exe","../foo.exe","*.exe","foo\n.exe",".exe"]{assert!(Policy::checked(vec![name.into()]).is_err());}
   assert!(Policy::checked(vec!["a.exe".into();25]).is_err());
  }

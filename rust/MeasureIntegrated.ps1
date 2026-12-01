@@ -279,33 +279,53 @@ try{
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
  if($CandidateOnly){
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.0';locale='en-US';dataDirectory=$root})
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.1';locale='en-US';dataDirectory=$root})
   [void](Request 'startBackground')
   $db=Join-Path $root 'history.sqlite'
-  if(Test-Path $db){throw 'Candidate created DB without consent'}
+  if(-not(Test-Path $db)){throw 'Enabled candidate did not start recording'}
+  $widgets=(Request 'getWidgets').widgets
+  if($widgets.Count -ne 1 -or $widgets[0].id -ne 'clipboard' -or $widgets[0].kind -ne 'indicator' -or $widgets[0].elements[1].commandId -ne 'open' -or $widgets[0].elements[0].label -notmatch 'Recording'){throw 'Candidate indicator incorrect'}
   foreach($method in @('labRecord','labSeed','labStatus','labPrivacy','labPaste','labInspect')){
    $rejected=$false;try{[void](Request $method)}catch{if($_.Exception.Message -match 'Unsupported command'){$rejected=$true}else{throw}}
    if(-not $rejected){throw 'Candidate accepted laboratory command'}
   }
   $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Settings'
-  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
-  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate settings foreground unavailable'}
-  [IntegratedWindow]::Chord(0x52,$false)
-  $sw=[Diagnostics.Stopwatch]::StartNew()
-  do{if(Test-Path $db){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
-  if(-not(Test-Path $db)){throw 'Candidate consent did not create database'}
-  Start-Sleep -Milliseconds 2200
+  $u=OpenHistory 0;CloseUI $u
   ActivateWriter
   $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE');Start-Sleep -Milliseconds 600
   $u=OpenHistory 1;CloseUI $u
+  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate settings foreground unavailable'}
+  $last=[SyntheticClipboard]::WriteFormat($hwnd,'png');Start-Sleep -Milliseconds 600
+  $u=OpenHistory 2;CloseUI $u
+  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate settings foreground unavailable'}
+  [IntegratedWindow]::Chord(0x52,$false);Start-Sleep -Milliseconds 2200
+  if((Request 'getWidgets').widgets[0].elements[0].label -notmatch 'Paused'){throw 'Candidate pause failed'}
+  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PAUSED');Start-Sleep -Milliseconds 600
+  $u=OpenHistory 2;CloseUI $u
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.0';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE-RESTART');Start-Sleep -Milliseconds 600
-  $u=OpenHistory 1;CloseUI $u
+  $u=OpenHistory 2;CloseUI $u
+  if((Request 'getWidgets').widgets[0].elements[0].label -notmatch 'Paused'){throw 'Pause lost on restart'}
+  $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Settings'
+  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate resume foreground unavailable'}
+  [IntegratedWindow]::Chord(0x52,$false);Start-Sleep -Milliseconds 2200
+  if((Request 'getWidgets').widgets[0].elements[0].label -notmatch 'Recording'){throw 'Resume failed'}
+  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-RESUMED');Start-Sleep -Milliseconds 600
+  $u=OpenHistory 3;CloseUI $u
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate restart shutdown failed'}
-  Record 'candidate identity, no lab IPC, consent, capture, restart without recording' 1 'pass'
+  if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
+  $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AUTO-RESTART');Start-Sleep -Milliseconds 600
+  $u=OpenHistory 4;CloseUI $u
+  [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate auto restart shutdown failed'}
+  Record 'candidate auto start, foreground PNG, indicator, durable pause/resume, auto restart' 1 'pass'
   return
  }
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
@@ -328,14 +348,18 @@ try{
   $u=OpenHistory 1
   [void][IntegratedWindow]::SetForegroundWindow($u.MainWindowHandle);Start-Sleep -Milliseconds 150
   if([IntegratedWindow]::GetForegroundWindow() -ne $u.MainWindowHandle){throw 'Excluded plugin foreground unavailable'}
-  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-FOREGROUND-EXCLUDED');Start-Sleep -Milliseconds 600;WaitCount 1
-  $d=(Request 'labStatus').diagnostics;if($d.counts[5] -lt 1 -or $d.counts[6] -lt 1){throw 'Diagnostic exclusions mismatch'}
-  Record 'exclude plugin foreground independently of clipboard owner' 1 'pass'
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-FOREGROUND-ALLOWED');WaitCount 2
+  [void](Request 'labPrivacy' @{exclusions=@('clipboard_integrated_ui.exe')})
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-FOREGROUND-EXCLUDED');Start-Sleep -Milliseconds 600;WaitCount 2
+  $d=(Request 'labStatus').diagnostics
+  if($d.counts[5] -lt 1 -or $d.counts[6] -lt 1 -or -not($d.recent|Where-Object {$_.detail -eq 'clipboard_integrated_ui.exe'})){throw 'Diagnostic exclusions mismatch'}
+  Record 'default plugin foreground allowed; explicit exclusion and diagnostic detail honored' 1 'pass'
+  [void](Request 'labPrivacy' @{exclusions=@()})
   CloseUI $u;ActivateWriter
   [void](Request 'labStop')
-  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PAUSED');Start-Sleep -Milliseconds 350;WaitCount 1
-  [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 1
-  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-RESUMED');WaitCount 2
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PAUSED');Start-Sleep -Milliseconds 350;WaitCount 2
+  [void](Request 'labRecord');Start-Sleep -Milliseconds 350;WaitCount 2
+  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-RESUMED');WaitCount 3
   [void](Request 'labStop')
   'invalid json'|Set-Content -Encoding utf8 $policyPath
   $rejected=$false
@@ -365,7 +389,7 @@ try{
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Privacy settings close failed'};$s.Dispose()
   Record 'actual privacy editor, explicit consent and pause' 1 'pass'
   [void](Request 'labPrivacy' @{exclusions=@($exeName)})
-  [void](Request 'labRecord');$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-EXCLUDED-AGAIN');Start-Sleep -Milliseconds 600;WaitCount 2
+  [void](Request 'labRecord');$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-EXCLUDED-AGAIN');Start-Sleep -Milliseconds 600;WaitCount 3
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Privacy host shutdown failed'}
   Record 'owner exclusion, policy changes, pause/resume, invalid policy fail closed' 1 'pass'
   $p.Dispose();$script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()

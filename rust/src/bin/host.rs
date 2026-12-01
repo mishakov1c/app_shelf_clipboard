@@ -105,6 +105,7 @@ impl Session {
    "invoke" if field(m,"commandId")==Some("open")=>Action::History,
    "invoke" if field(m,"commandId")==Some("quick")=>Action::Quick,
    "settings"=>Action::Settings,
+   "getWidgets" if self.started=>Action::Widgets,
    "labHotkey"=>Action::Hotkey,
    "labRestore"=>Action::Restore,
    "labVerifyRestore"=>Action::VerifyRestore,
@@ -124,7 +125,7 @@ impl Session {
   Some((json!({"apiVersion":1,"id":id,"ok":true}),action))
  }
 }
-enum Action{None,Shutdown,History,Settings,Quick,Hotkey,Restore,VerifyRestore,Paste,Record,Privacy,Stop,Count,Inspect,Verify,VerifyFormats,VerifyGeneral,Seed,Status}
+enum Action{None,Shutdown,History,Settings,Quick,Widgets,Hotkey,Restore,VerifyRestore,Paste,Record,Privacy,Stop,Count,Inspect,Verify,VerifyFormats,VerifyGeneral,Seed,Status}
 struct WindowSearch<'a>{pid:u32,hwnd:Hwnd,prefix:&'a str}
 extern "system" fn find_window(h:Hwnd,l:isize)->i32{unsafe{
  let search=&mut *(l as *mut WindowSearch<'_>);let mut pid=0;GetWindowThreadProcessId(h,&mut pid);
@@ -148,7 +149,7 @@ type UiRequest=(u32,u32,Option<Vec<String>>);
 struct UiContext<'a>{dispatcher:usize,tx:&'a mpsc::Sender<UiRequest>,hotkey:u32,settings_enabled:bool,target:Option<storage::restore::PasteTarget>,recording:bool}
 fn apply_hotkey(dispatcher:Hwnd,path:&Path,key:u32,hotkey:&mut u32,hotkey_id:&mut i32)->(bool,i32){unsafe{
  if !matches!(key,0|0x56|0x42|0x4a|0x48){return (false,0);}
- if key==*hotkey{return (true,0);}
+ if key==*hotkey{return (storage::preferences::save(path,"hotkey.json",&key).is_ok(),0);}
  let next=if *hotkey_id==0x41{0x42}else{0x41};
  if key!=0&&RegisterHotKey(dispatcher,next,0x4006,key)==0{return (false,std::io::Error::last_os_error().raw_os_error().unwrap_or(0));}
  if storage::preferences::save(path,"hotkey.json",&key).is_err(){if key!=0{UnregisterHotKey(dispatcher,next);}return (false,0);}
@@ -270,8 +271,8 @@ fn main(){
         settings.reply(if ok{5}else{4},0);
        }else if matches!(key,0x100|0x101|0x102){
         let ok=match key{
-         0x100=>start_recording(dispatcher,path,&mut store,&mut policy,&mut recording,&mut last_sequence,&mut capture_error).is_ok(),
-         0x101=>{stop_recording(dispatcher,&mut recording);true},_=>true
+         0x100=>{let ok=start_recording(dispatcher,path,&mut store,&mut policy,&mut recording,&mut last_sequence,&mut capture_error).is_ok();if !ok{capture_error=true;false}else if storage::CANDIDATE&&storage::preferences::save(path,"recording.json",&false).is_err(){stop_recording(dispatcher,&mut recording);capture_error=true;false}else{true}},
+         0x101=>{stop_recording(dispatcher,&mut recording);let ok=!storage::CANDIDATE||storage::preferences::save(path,"recording.json",&true).is_ok();if !ok{capture_error=true;}ok},_=>true
         };
         settings.reply(if ok{3}else{2},(recording as u32)|((capture_error as u32)<<1));
        }else{let (ok,_)=apply_hotkey(dispatcher,path,key,&mut hotkey,&mut hotkey_id);settings.reply(ok as u32,hotkey);}
@@ -310,11 +311,18 @@ fn main(){
    let result=(||->Result<(),String>{
     let path=session.path.as_ref().ok_or("no hello")?;
     match action{
-     Action::None if field(&m,"method")==Some("startBackground")&&controls&&lab_path(path)=>{
+     Action::None if response["ok"]==true&&field(&m,"method")==Some("startBackground")&&controls&&lab_path(path)=>{
       if storage::CANDIDATE&&path.exists(){
        match Store::open(path.to_str().ok_or("path")?).and_then(|mut s|{s.maintain()?;Ok(s)}){Ok(s)=>{store=Some(s);let _=SetTimer(dispatcher,0x4141,3_600_000,0);},Err(_)=>capture_error=true}
       }
-      if let Some(key)=storage::preferences::load::<u32>(path,"hotkey.json").filter(|v|matches!(*v,0x56|0x42|0x4a|0x48)){if RegisterHotKey(dispatcher,hotkey_id,0x4006,key)!=0{hotkey=key;}}
+      if storage::CANDIDATE{match storage::preferences::paused(path){Ok(false)=>{if start_recording(dispatcher,path,&mut store,&mut policy,&mut recording,&mut last_sequence,&mut capture_error).is_err(){capture_error=true;}},Ok(true)=>{},Err(_)=>capture_error=true}}
+      let configured=storage::preferences::load::<u32>(path,"hotkey.json").unwrap_or(if storage::CANDIDATE{0x56}else{0});
+      if matches!(configured,0x56|0x42|0x4a|0x48)&&RegisterHotKey(dispatcher,hotkey_id,0x4006,configured)!=0{hotkey=configured;}
+     },
+     Action::Widgets=>{
+      let title=localized(session.en,"Буфер обмена","Clipboard");
+      let state=if capture_error{localized(session.en,"Ошибка записи","Recording error")}else if recording{localized(session.en,"Запись","Recording")}else{localized(session.en,"Пауза","Paused")};
+      response["widgets"]=json!([{"id":"clipboard","title":title,"kind":"indicator","elements":[{"type":"text","label":format!("{title} · {state}")},{"type":"action","label":localized(session.en,"История","History"),"commandId":"open"}]}]);
      },
      Action::History|Action::Settings|Action::Quick=>{
       if !lab_path(path){return Err("invalid lab path".into());}

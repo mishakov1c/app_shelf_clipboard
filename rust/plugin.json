@@ -11,6 +11,7 @@
     "command",
     "window",
     "settings",
-    "background"
+    "background",
+    "widget"
   ]
 }

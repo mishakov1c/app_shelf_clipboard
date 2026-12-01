@@ -120,7 +120,7 @@ impl App{
     else{self.error=self.t("Сочетание занято или не удалось сохранить настройку","Shortcut unavailable or settings write failed").into();}
    }else if tag<=3{
     self.record_pending=false;self.recording=key&1!=0;self.record_fault=key&2!=0;
-    if tag==2{self.error=self.t("Не удалось включить запись. Проверьте настройки приватности.","Cannot start recording. Check privacy settings.").into();}
+    if tag==2{self.error=self.t("Не удалось включить запись. Проверьте настройки приватности.","Cannot change recording state. Check privacy settings and storage.").into();}
    }else if tag<=5{
     self.privacy_pending=false;
     if tag==5{
@@ -246,7 +246,7 @@ impl App{
    if self.hotkey.is_some(){
     body=body.push(text(if self.record_fault{self.t("Запись остановлена из-за ошибки","Recording stopped on error")}else if self.recording{self.t("Запись включена","Recording on")}else{self.t("Запись выключена","Recording off")}));
     let change=if self.recording{false}else{true};
-    body=body.push(button(if change{if storage::CANDIDATE{self.t("Разрешить запись до закрытия плагина","Allow recording for this session")}else{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")}}else{self.t("Приостановить запись","Pause recording")}).on_press_maybe((!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending).then_some(Message::Recording(change))));
+    body=body.push(button(if change{if storage::CANDIDATE{self.t("Возобновить запись","Resume recording")}else{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")}}else{self.t("Приостановить запись","Pause recording")}).on_press_maybe((!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending).then_some(Message::Recording(change))));
     body=body.push(text(self.t("Дополнительные исключения (имена EXE через ;)","Additional exclusions (EXE names separated by ;)")).size(13));
     let field=text_input("example.exe; other.exe",&self.exclusions).id(exclusions_id()).style(input_style);
     let field=if self.privacy_pending{field}else{field.on_input(Message::Exclusions)};
@@ -266,7 +266,7 @@ impl App{
      body=body.push(text(format!("{}: {}",self.t("Повторы после изменения буфера","Retries after clipboard change"),d.changed_retries)).size(13));
      body=body.push(text(format!("{}: {}",self.t("Успешно восстановлено после изменения","Recovered after clipboard change"),d.recovered_after_change)).size(13));
      body=body.push(text(self.t("Последние события (сначала новые)","Recent events (newest first)")).size(15));
-     for e in d.recent.iter().rev(){body=body.push(text(format!("{} {} — {}",(storage::storage::now_ms().saturating_sub(e.at)/1000).max(0),self.t("сек. назад","sec ago"),self.outcome_label(e.outcome))).size(12));}
+     for e in d.recent.iter().rev(){let detail=e.detail.as_ref().map(|v|format!(" ({v})")).unwrap_or_default();body=body.push(text(format!("{} {} — {}{}",(storage::storage::now_ms().saturating_sub(e.at)/1000).max(0),self.t("сек. назад","sec ago"),self.outcome_label(e.outcome),detail)).size(12));}
     }
    }
    body=body.push(text(self.t("Ctrl+1–5 — выбор сочетания","Ctrl+1–5 — select shortcut")).size(12)).push(text(&self.notice)).push(text(&self.error));
@@ -315,6 +315,16 @@ impl App{
   container(column![header,row![text_input(self.t("Поиск","Search history"),&self.query).id(search_id()).on_input(Message::Query).style(input_style),filters].spacing(8),main,footer,text(self.t("Ctrl+F — поиск · Ctrl+P — закрепить · Ctrl+D — избранное · Ctrl+Del — удалить незакреплённые","Ctrl+F — search · Ctrl+P — pin · Ctrl+D — favorite · Ctrl+Del — clear unpinned")).size(11)].spacing(10)).padding(20).width(Length::Fill).height(Length::Fill).into()
  }
 }
+fn clipboard_icon()->Option<iced::window::Icon>{
+ let mut rgba=vec![0u8;32*32*4];
+ for y in 0usize..32{for x in 0usize..32{
+  let c=if (5..27).contains(&x)&&(4..29).contains(&y){[56,110,178,255]}else{[0,0,0,0]};
+  let c=if (8..24).contains(&x)&&(7..26).contains(&y){[226,237,249,255]}else{c};
+  let c=if (11..21).contains(&x)&&(2..9).contains(&y){[120,180,248,255]}else{c};
+  let c=if (11..21).contains(&x)&&matches!(y,13|17|21){[56,110,178,255]}else{c};
+  let i=(y*32+x)*4;rgba[i..i+4].copy_from_slice(&c);
+ }}iced::window::icon::from_rgba(rgba,32,32).ok()
+}
 fn main()->iced::Result{
  if !storage::allowed(){std::process::exit(2);}
  let path=PathBuf::from(std::env::var_os("APPSHELF_ICED_LAB_DB").expect("parent path"));
@@ -328,7 +338,7 @@ fn main()->iced::Result{
  }else{std::thread::spawn(||{let mut input=std::io::stdin().lock();let mut b=[0u8;1];let _=input.read(&mut b);std::process::exit(0);});}
  let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let prefs=preferences(&path,settings,quick);
  iced::application(App::title,App::update,App::view).theme(App::theme)
-  .window_size((prefs.width,prefs.height))
+  .window(iced::window::Settings{size:iced::Size::new(prefs.width,prefs.height),icon:clipboard_icon(),..Default::default()})
   .subscription(|_|iced::Subscription::batch([
    iced::time::every(Duration::from_secs(2)).map(|_|Message::Tick),
    iced::window::resize_events().map(|(_,s)|Message::Resized(s)),
@@ -351,7 +361,7 @@ fn main()->iced::Result{
     }
    })
   ]))
-  .run_with(||(App::new(),Task::none()))
+  .run_with(||(App::new(),if quick{iced::widget::text_input::focus(search_id())}else{Task::none()}))
 }
 
 

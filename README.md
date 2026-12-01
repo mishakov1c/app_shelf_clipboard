@@ -2,11 +2,11 @@
 
 Local clipboard history manager for [AppShelf](https://github.com/mishakov1c/app_shelf) on Windows x64. Rust + Iced (software renderer), SQLite bundled; no .NET/WPF dependency for the plugin itself.
 
-**Development line:** 0.4.0 Rust, replacing the C# implementation. Historical C# source and package remain at [v0.3.0](https://github.com/mishakov1c/app_shelf_clipboard/tree/v0.3.0); the separate Rust experiment remains at [rust-preview-v0.1.1](https://github.com/mishakov1c/app_shelf_clipboard/tree/rust-preview-v0.1.1). Old implementations are not built by the canonical workflow.
+**Development line:** 0.4.1 Rust, replacing the C# implementation. Historical C# source and package remain at [v0.3.0](https://github.com/mishakov1c/app_shelf_clipboard/tree/v0.3.0); the separate Rust experiment remains at [rust-preview-v0.1.1](https://github.com/mishakov1c/app_shelf_clipboard/tree/rust-preview-v0.1.1). Old implementations are not built by the canonical workflow.
 
 ## Install / update
 
-Download the `.asplugin` package from [GitHub Releases](https://github.com/mishakov1c/app_shelf_clipboard/releases) or use AppShelf **Plugin manager → Check for updates…** for the installed canonical plugin (enable plugin previews for background preview checks). The canonical ID is `mishakov1c.clipboard`; update source is this repository, releases use numeric tags such as `v0.4.0`. Installation is manual and requires trust. Enable the plugin and choose **Allow recording for this session** in its settings. Recording is off after a plugin restart.
+Download the `.asplugin` package from [GitHub Releases](https://github.com/mishakov1c/app_shelf_clipboard/releases) or use AppShelf **Plugin manager → Check for updates…** for the installed canonical plugin (enable plugin previews for background preview checks). The canonical ID is `mishakov1c.clipboard`; update source is this repository, releases use numeric tags such as `v0.4.1`. Installation is manual and requires trust. Enabling the plugin starts recording. Use **Pause recording** / **Resume recording** in settings. A manual pause is preserved across restarts. Add the Clipboard indicator from the plugin manager or bottom panel. Ctrl+Shift+V opens quick access if the shortcut is free.
 
 If upgrading from the separate experiment, disable **Clipboard Rust Preview** and install the canonical package once; its data stays separate. Do not uninstall or delete old data if you want to retain it. No automatic migration from either experimental Rust or C#. Legacy C# `history.sqlite3` is not modified; the canonical Rust file is `history.sqlite`.
 
@@ -15,7 +15,7 @@ If upgrading from the separate experiment, disable **Clipboard Rust Preview** an
 - Local text, HTML, RTF, PNG, common DIB/DIBV5 and file path snapshots; dedup, retention, search, pin/favorite, selected-format preview, explicit PNG export and manual copy.
 - Rounded dark-only UI, language follows AppShelf (Russian/English). Quick access via configurable global hotkey.
 - Session diagnostics show terminal outcomes and bounded retry/recovery counters. Clipboard changes during capture are retried from a fresh validated snapshot; overwritten clips cannot be recovered.
-- Explicit recording consent, owner and foreground executable exclusions, privacy flags, bounded data and transactional SQLite storage. History is **unencrypted**. Do not copy credentials or secrets while recording. No PIN, plugin-data backup or automatic external paste yet.
+- Explicit enablement, owner and foreground executable exclusions, privacy flags, bounded data and transactional SQLite storage. History is **unencrypted**. Do not copy credentials or secrets while recording. No PIN, plugin-data backup or automatic external paste yet. Diagnostic EXE basenames and fixed marker names are held only in session memory; no paths or clipboard data are logged.
 
 ## Build and verification
 
@@ -25,6 +25,6 @@ Windows x64 with Rust stable and PowerShell:
 .\Build.ps1
 ```
 
-Produces `artifacts/ClipboardPlugin-0.4.0.asplugin`. The root manifest is the release source. Rust source, synthetic Windows tests and build lockfile are in `rust/`. CI runs module tests, real isolated native clipboard capture (including delayed PNG), privacy and lifecycle, manager/quick access, 5000-entry stress, resource samples and the actual pinned AppShelf release selector. Only accepted main promotion commits can publish, with a verified SHA-256. Real workstation acceptance is still required before stable publication.
+Produces `artifacts/ClipboardPlugin-0.4.1.asplugin`. The root manifest is the release source. Rust source, synthetic Windows tests and build lockfile are in `rust/`. CI runs module tests, real isolated native clipboard capture (including delayed PNG), privacy and lifecycle, manager/quick access, 5000-entry stress, resource samples and the actual pinned AppShelf release selector. Only accepted main promotion commits can publish, with a verified SHA-256. Real workstation acceptance is still required before stable publication.
 
 See [roadmap](ROADMAP.md). GPL-3.0-only, see [LICENSE](LICENSE).

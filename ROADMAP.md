@@ -17,3 +17,7 @@
 - [ ] Compact quick-access window, configurable global Ctrl+Shift+V, conflict reporting, explicit selected-record paste with foreground validation and manual fallback on Windows restrictions. Suppress own writes; test supported formats and privacy. No PIN/encryption until the corresponding planned stages.
 
 - [ ] Canonical Rust replacement: use the same plugin ID and numeric GitHub release tags. No migration from C# (no users) or experimental Rust; do not delete legacy data. Validate release selection and isolated install, then manual workstation acceptance. Fix capture retries for changed sequence and delayed rendering; retain privacy checks and English/Russian inherited from AppShelf. Automatic paste remains disabled until separate acceptance.
+
+## 0.4.1 — accepted follow-up
+- [ ] Start recording when enabled, persist deliberate pause, no retroactive capture. Keep password manager/custom exclusions and privacy markers; allow external clipboard capture while own UI is active. Diagnose rejected EXE basenames and marker names in memory only.
+- [ ] Window icon, default Ctrl+Shift+V if available, optional bottom-panel indicator via existing widget API. No AppShelf core changes; navigation redesign is separate.

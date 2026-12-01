@@ -3,15 +3,16 @@
   "apiVersion": 1,
   "id": "mishakov1c.clipboard",
   "name": "ClipboardPlugin",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "entryPoint": "bin/clipboard_integrated_host.exe",
-  "description": "Local clipboard history manager (Rust; explicit session recording consent; unencrypted history).",
+  "description": "Local clipboard history manager (Rust; recording starts when enabled; unencrypted history).",
   "publisher": "mishakov1c",
   "capabilities": [
     "command",
     "window",
     "settings",
-    "background"
+    "background",
+    "widget"
   ],
   "update": {
     "provider": "github",

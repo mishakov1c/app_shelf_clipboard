@@ -1,7 +1,7 @@
 //! Small opt-in lab preferences, separate from history. No writes on passive startup.
 use std::{path::{Path,PathBuf},fs::{self,OpenOptions},io::{Read,Write},os::windows::fs::MetadataExt};
 fn target(db:&Path,name:&str)->Result<PathBuf,String>{
- if !crate::allowed()||!crate::data_path(db)||!matches!(name,"manager.json"|"quick.json"|"settings.json"|"hotkey.json"|"privacy.json"){return Err("Invalid preferences path".into());}
+ if !crate::allowed()||!crate::data_path(db)||!matches!(name,"manager.json"|"quick.json"|"settings.json"|"hotkey.json"|"privacy.json"|"recording.json"){return Err("Invalid preferences path".into());}
  let p=db.parent().ok_or("Missing directory")?.join(name);
  if let Ok(m)=fs::symlink_metadata(&p){if !m.is_file()||m.file_attributes()&0x400!=0{return Err("Unsafe preferences file".into());}}
  Ok(p)
@@ -21,3 +21,6 @@ pub fn save<T:serde::Serialize>(db:&Path,name:&str,value:&T)->Result<(),String>{
  let result=(||{f.write_all(&b)?;f.sync_all()?;drop(f);fs::rename(&tmp,&p)})();
  if result.is_err(){let _=fs::remove_file(&tmp);return Err("Preferences write failed".into());}Ok(())
 }
+
+// A manual pause persists until explicit Resume. Missing preference means enabled.
+pub fn paused(db:&Path)->Result<bool,String>{let p=target(db,"recording.json")?;match fs::symlink_metadata(p){Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),Err(_)=>Err("Recording preference unavailable".into()),Ok(_)=>load::<bool>(db,"recording.json").ok_or_else(||"Invalid recording preference".into())}}

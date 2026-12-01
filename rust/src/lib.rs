@@ -9,7 +9,7 @@ pub mod diagnostics;
 use diagnostics::Outcome;
 pub const CANDIDATE:bool=cfg!(feature="candidate");
 pub const CANDIDATE_ID:&str="mishakov1c.clipboard";
-pub const CANDIDATE_VERSION:&str="0.4.0";
+pub const CANDIDATE_VERSION:&str="0.4.1";
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
 #[link(name="user32")] extern "system" {
@@ -106,9 +106,9 @@ fn marker_allows(id:u32)->bool{!available(id)||read_raw(id,4).is_ok_and(|b|b==[1
 fn read_snapshot(owner:u32,expected:u32,general:bool)->Result<Snapshot,Outcome>{
  if owner_pid()!=owner||sequence()!=expected{return Err(Outcome::Changed);}
  for name in ["ExcludeClipboardContentFromMonitorProcessing","Clipboard Viewer Ignore","ClipboardViewerIgnore","KeePassClipboard"]{
-  if available(registered(name).ok_or(Outcome::Unavailable)?){return Err(Outcome::PrivateMarker);}
+  if available(registered(name).ok_or(Outcome::Unavailable)?){diagnostics::reason(name);return Err(Outcome::PrivateMarker);}
  }
- for name in ["CanIncludeInClipboardHistory","CanUploadToCloudClipboard"]{if !marker_allows(registered(name).ok_or(Outcome::Unavailable)?){return Err(Outcome::PrivateMarker);}}
+ for name in ["CanIncludeInClipboardHistory","CanUploadToCloudClipboard"]{if !marker_allows(registered(name).ok_or(Outcome::Unavailable)?){diagnostics::reason(name);return Err(Outcome::PrivateMarker);}}
  let mut parts=Vec::new();let mut remaining=FORMAT_BUDGET;
  let html=registered("HTML Format").ok_or(Outcome::Unavailable)?;let rtf=registered("Rich Text Format").ok_or(Outcome::Unavailable)?;let png=registered("PNG").ok_or(Outcome::Unavailable)?;
  for (id,name,wide) in [(13,"unicode",true),(html,"html",false),(rtf,"rtf",false)]{

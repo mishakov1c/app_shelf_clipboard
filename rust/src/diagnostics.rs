@@ -1,21 +1,27 @@
-//! Session-only diagnostics. Never store payload, paths, executable names or PIDs.
+//! Session-only diagnostics. No payload, paths, PIDs, disk logs or telemetry.
+//! Only rejected EXE basenames / fixed marker names, bounded and resettable.
+use std::cell::RefCell;
+thread_local!{static REASON:RefCell<Option<String>>=const{RefCell::new(None)};}
+pub fn reason(s:&str){REASON.with(|v|*v.borrow_mut()=Some(s.chars().scan(0usize,|n,c|{*n+=c.len_utf8();(*n<=120).then_some(c)}).collect()));}
+pub fn clear_reason(){REASON.with(|v|{v.borrow_mut().take();});}
+fn take_reason()->Option<String>{REASON.with(|v|v.borrow_mut().take())}
 #[derive(Debug,Clone,Copy,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum Outcome{Saved,Duplicate,SameSequence,Changed,OwnerUnknown,OwnerExcluded,ForegroundExcluded,ForegroundUnknown,PrivateMarker,Unsupported,Unavailable,TooLarge,Busy,StorageError}
 impl Outcome{pub const ALL:[Self;14]=[Self::Saved,Self::Duplicate,Self::SameSequence,Self::Changed,Self::OwnerUnknown,Self::OwnerExcluded,Self::ForegroundExcluded,Self::ForegroundUnknown,Self::PrivateMarker,Self::Unsupported,Self::Unavailable,Self::TooLarge,Self::Busy,Self::StorageError];}
 #[derive(Debug,Clone,serde::Serialize,serde::Deserialize)]
-pub struct Event{pub at:i64,pub outcome:Outcome}
+pub struct Event{pub at:i64,pub outcome:Outcome,#[serde(default,skip_serializing_if="Option::is_none")]pub detail:Option<String>}
 #[derive(Debug,Clone,Default,serde::Serialize,serde::Deserialize)]
 pub struct Diagnostics{pub counts:[u64;14],pub recent:Vec<Event>,pub changed_retries:u64,pub recovered_after_change:u64}
 impl Diagnostics{
- pub fn add(&mut self,o:Outcome){let n=o as usize;self.counts[n]=self.counts[n].saturating_add(1);if self.recent.len()>=12{self.recent.remove(0);}self.recent.push(Event{at:crate::storage::now_ms(),outcome:o});}
+ pub fn add(&mut self,o:Outcome){let n=o as usize;self.counts[n]=self.counts[n].saturating_add(1);if self.recent.len()>=12{self.recent.remove(0);}let detail=take_reason();let detail=if matches!(o,Outcome::OwnerExcluded|Outcome::ForegroundExcluded|Outcome::PrivateMarker){detail}else{None};self.recent.push(Event{at:crate::storage::now_ms(),outcome:o,detail});}
  pub fn total(&self)->u64{self.counts.iter().fold(0u64,|a,b|a.saturating_add(*b))}
 }
 // Each attempt samples a new independently validated clipboard snapshot.
 pub fn retry_capture<E>(d:&mut Diagnostics,mut capture:impl FnMut()->Result<Outcome,E>,mut delay:impl FnMut())->Result<Outcome,E>{
  let mut changed=false;
  for attempt in 0..5{
-  let o=capture()?;
+  clear_reason();let o=capture()?;
   if attempt<4&&matches!(o,Outcome::Busy|Outcome::Changed){
    if o==Outcome::Changed{changed=true;d.changed_retries=d.changed_retries.saturating_add(1);}
    delay();continue;
@@ -35,5 +41,6 @@ pub fn retry_capture<E>(d:&mut Diagnostics,mut capture:impl FnMut()->Result<Outc
   }
   assert_eq!(d.recovered_after_change,0);
  }
+ #[test]fn diagnostic_reason_is_bounded_and_not_reused(){let mut d=Diagnostics::default();reason("clipboard_integrated_ui.exe");d.add(Outcome::ForegroundExcluded);assert_eq!(d.recent[0].detail.as_deref(),Some("clipboard_integrated_ui.exe"));d.add(Outcome::Saved);assert_eq!(d.recent[1].detail,None);for _ in 0..20{reason(&"я".repeat(200));d.add(Outcome::PrivateMarker);}assert!(d.recent.iter().all(|e|e.detail.as_ref().unwrap().len()<=120));assert!(serde_json::to_vec(&d).unwrap().len()<4096);}
  #[test]fn bounded_and_counted(){let mut d=Diagnostics::default();for _ in 0..50{d.add(Outcome::Busy);}d.add(Outcome::Saved);assert_eq!(d.total(),51);assert_eq!(d.recent.len(),12);assert_eq!(d.counts[Outcome::Busy as usize],50);assert_eq!(d.recent.last().unwrap().outcome,Outcome::Saved);assert!(serde_json::to_vec(&d).unwrap().len()<4096);}
 }
