@@ -30,3 +30,9 @@
 - [ ] Show live recording status and settings access in manager, verify both locales and 0.4.1 upgrade. Publish only after all agreed functionality and CI acceptance.
 
 Implementation branch: manager native-resolution preview, compact actions and contextual row menu, persisted divider, image viewer, original-target quick paste and keyboard navigation, manager recording state/settings access. All remain pending integrated Windows CI and manual acceptance. The context actions appear beneath the selected row, not in a floating native popup. No main/release changes until acceptance.
+
+## 0.5.1 — approved 01.12.2026
+- [ ] Replace font glyph buttons and flags with cached geometry-based icons and localized tooltips; blue pinned, gold favorite. Keep rare actions behind compact icon menus.
+- [ ] Independent configurable history shortcut (default Ctrl+Shift+H when free); keep existing quick shortcut and reject conflicts without replacing either key. Persist both and reuse manager window.
+- [ ] Quick access: image thumbnails and selected full-resolution image preview; hide preview when text is selected. No changes to storage, capture, or paste safety.
+- [ ] Windows CI, screenshots and real workstation acceptance before stable release.

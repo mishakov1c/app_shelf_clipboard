@@ -279,7 +279,7 @@ try{
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
  if($CandidateOnly){
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.0';locale='en-US';dataDirectory=$root})
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.1';locale='en-US';dataDirectory=$root})
   [void](Request 'startBackground')
   $db=Join-Path $root 'history.sqlite'
   if(-not(Test-Path $db)){throw 'Enabled candidate did not start recording'}
@@ -291,6 +291,14 @@ try{
   }
   $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Settings'
   $u=OpenHistory 0;CloseUI $u
+  ActivateWriter
+  # Default physical history shortcut in the production candidate.
+  [IntegratedWindow]::Chord(0x48,$true)
+  $sw=[Diagnostics.Stopwatch]::StartNew();$historyWindow=$null
+  do{$historyWindow=Get-Process -Name clipboard_integrated_ui -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowTitle -eq 'AppShelf — Clipboard (0)'}|Select-Object -First 1;if($historyWindow){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 8000)
+  if(-not $historyWindow){throw 'Default history shortcut did not open manager'}
+  $children.Add([int]$historyWindow.Id);$historyWindow=WaitWindow $historyWindow.Id 'AppShelf — Clipboard (0)';CloseUI $historyWindow
+  Record 'candidate default history hotkey opens manager' 1 'pass'
   ActivateWriter
   $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE');Start-Sleep -Milliseconds 600
   $u=OpenHistory 1;CloseUI $u
@@ -307,7 +315,7 @@ try{
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.0';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 2;CloseUI $u
   if((Request 'getWidgets').widgets[0].elements[0].label -notmatch 'Paused'){throw 'Pause lost on restart'}
@@ -321,7 +329,7 @@ try{
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate restart shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.0';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AUTO-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 4;CloseUI $u
   # Actual package keyboard paste: isolated test writer only.
@@ -471,12 +479,15 @@ try{
   do{$active=(Request 'labStatus').hotkey;if($active -eq 0x4A){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
   if($active -ne 0x4A){throw 'Settings UI registration failed'}
   if((Get-Content -Raw (Join-Path $root 'hotkey.json')|ConvertFrom-Json) -ne 0x4A){throw 'Settings persistence failed'}
+  ActivateUI $s;[IntegratedWindow]::Chord(0x74,$false);Start-Sleep -Milliseconds 2300
+  if((Request 'labStatus').historyHotkey -ne 0x48){throw 'Settings history shortcut registration failed'}
+  if((Get-Content -Raw (Join-Path $root 'history-hotkey.json')|ConvertFrom-Json) -ne 0x48){throw 'Settings history shortcut persistence failed'}
   [void](Request 'labStop');[void](Request 'shutdown')
   if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Manager host shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
   [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
-  if((Request 'labStatus').hotkey -ne 0x4A){throw 'Hotkey not restored after restart'}
+  if((Request 'labStatus').hotkey -ne 0x4A -or (Request 'labStatus').historyHotkey -ne 0x48){throw 'Shortcuts not restored after restart'}
   $settings=Request 'settings';$children.Add([int]$settings.uiPid);$s=WaitWindow $settings.uiPid 'ClipboardPlugin — Settings'
   ActivateUI $s;[IntegratedWindow]::Chord(0x31,$false)
   $sw=[Diagnostics.Stopwatch]::StartNew()
@@ -589,15 +600,31 @@ try{
   $hot=Request 'labHotkey' @{key=0x4A};if(-not $hot.accepted -or $hot.key -ne 0x4A){throw "Hotkey registration failed: Win32 $($hot.win32Error)"}
   $id2=0x5512;if([IntegratedWindow]::RegisterHotKey($hwnd,$id2,0x4006,0x4A)){[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id2);throw 'Host did not own the hotkey'}
   $pref=Join-Path $root 'hotkey.json';if((Get-Content -Raw $pref|ConvertFrom-Json) -ne 0x4A){throw 'Hotkey persistence failed'}
+  $duplicate=Request 'labHotkey' @{key=0x4A;history=$true};if($duplicate.accepted -or $duplicate.key -ne 0){throw 'History accepted quick shortcut'}
+  $historyKey=Request 'labHotkey' @{key=0x48;history=$true};if(-not $historyKey.accepted -or $historyKey.key -ne 0x48){throw 'History shortcut registration failed'}
+  $duplicate=Request 'labHotkey' @{key=0x48};if($duplicate.accepted -or $duplicate.key -ne 0x4A){throw 'Quick accepted history shortcut'}
+  if((Get-Content -Raw (Join-Path $root 'history-hotkey.json')|ConvertFrom-Json) -ne 0x48){throw 'History shortcut persistence failed'}
   $off=Request 'labHotkey' @{key=0};if(-not $off.accepted -or $off.key -ne 0){throw 'Hotkey disable failed'}
   if((Get-Content -Raw $pref|ConvertFrom-Json) -ne 0){throw 'Hotkey off persistence failed'}
   if(-not [IntegratedWindow]::RegisterHotKey($hwnd,$id2,0x4006,0x4A)){throw 'Hotkey was not released'};[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id2)
   [void](Request 'labRecord');Start-Sleep -Milliseconds 350
   for($i=1;$i -le 3;$i++){$last=[SyntheticClipboard]::Write($hwnd,"APPSHELF-LAB-QUICK-$i");WaitCount $i}
+  ActivateWriter;[IntegratedWindow]::Chord(0x48,$true)
+  $sw=[Diagnostics.Stopwatch]::StartNew();$historyId=0
+  do{$historyId=(Request 'labStatus').historyPid;if($historyId -gt 0){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 8000)
+  if($historyId -le 0){throw 'Physical history hotkey failed'}
+  $children.Add([int]$historyId);$historyUI=WaitWindow $historyId 'AppShelf — Clipboard (3)'
+  ActivateWriter;[IntegratedWindow]::Chord(0x48,$true);Start-Sleep -Milliseconds 400
+  if((Request 'labStatus').historyPid -ne $historyId){throw 'History shortcut duplicate window'}
+  CloseUI $historyUI
+  $disabled=Request 'labHotkey' @{key=0;history=$true};if(-not $disabled.accepted -or $disabled.key -ne 0){throw 'History shortcut disable failed'}
+  if(-not [IntegratedWindow]::RegisterHotKey($hwnd,$id2,0x4006,0x48)){throw 'History shortcut not released'};[void][IntegratedWindow]::UnregisterHotKey($hwnd,$id2)
+  Record 'independent history shortcut, conflicts, physical open, reuse and release' 1 'pass'
+  ActivateWriter;$last=[SyntheticClipboard]::WriteFormat($hwnd,'png');WaitCount 4
   $q=Request 'invoke' @{commandId='quick'};$children.Add([int]$q.uiPid);$u=WaitWindow $q.uiPid 'Clipboard — Quick access'
   $again=Request 'invoke' @{commandId='quick'};if($again.uiPid -ne $u.Id){throw 'Quick duplicate'}
-  Screenshot $u 'quick-window'
-  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-QUICK-4');WaitCount 4
+  Screenshot $u 'quick-image-preview'
+  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-QUICK-4');WaitCount 5
   [void](Request 'shutdown')
   if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Quick host shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($u.Handle,5000) -ne 0){throw 'Quick orphan'};$u.Dispose()
