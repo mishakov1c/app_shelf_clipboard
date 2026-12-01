@@ -188,6 +188,9 @@ jobs:
       group: clipboard-preview-publication
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: clipboard-rust-0.5.3
@@ -231,3 +234,4 @@ jobs:
           sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)
           test "$sha" = "$GITHUB_SHA"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
+          python3 "$GITHUB_WORKSPACE/scripts/publish_update_feed.py" --expected-tag "$TAG"
