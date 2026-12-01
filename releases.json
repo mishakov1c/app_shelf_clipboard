@@ -1,0 +1,180 @@
+{
+  "schema": 1,
+  "repository": "mishakov1c/app_shelf_clipboard",
+  "releases": [
+    {
+      "tag_name": "v0.5.3",
+      "body": "# ClipboardPlugin 0.5.3 — Pre-release\r\n\r\n## Русский\r\n- Исправлены очередь и обработчик открытия настроек; новые/существующие окна активируются, свёрнутые восстанавливаются. Возврат фокуса не отменяет ручное переключение пользователя; постоянного TopMost нет.\r\n- Все сохранённые форматы показаны компактно, предпросмотр локализован; тёмная тема всех dropdown и единый порядок TXT, HTML, RTF, остальные.\r\n- Ограниченные повторные попытки чтения буфера и категориальная диагностика без содержимого. Явные запреты истории/облака по-прежнему соблюдаются; политика RDP не ослаблена.\r\n- Восстановление PNG дополнено временным DIBV5 без увеличения базы. Исходный PNG сохранён; тесты проверяют размеры, RGBA и прозрачность.\r\n- Числовая версия манифеста остаётся 0.5.3, предварительность задаёт GitHub Pre-release. Следующий предварительный выпуск увеличивает числовую версию. Технический ID и данные сохранены.\r\n- GUI/RDP и вставка изображений в реальные приложения пока не подтверждены. Локальный native clipboard probe заблокирован Access denied; полная регрессия выполняется в CI. Это не стабильный релиз.\r\n\r\n## English\r\n- Fixed queued settings requests/replies; explicit new/existing window activation, minimized restore and guarded return focus without permanent TopMost.\r\n- Compact multi-format labels, localized preview names, consistent dark dropdowns and TXT/HTML/RTF ordering.\r\n- Bounded clipboard retries and categorical payload-free diagnostics; privacy refusals remain enforced.\r\n- Original PNG plus a transient DIBV5 compatibility representation, without storing redundant image data.\r\n- Manifest version remains numeric 0.5.3; GitHub's Pre-release flag identifies the preview. Later previews increment the numeric version. Technical ID and user data remain unchanged.\r\n- Real desktop/RDP/application paste acceptance remains unverified; full regression runs in CI. Local private-window-station probe was blocked by Access denied.\r\n\nSource commit: eb68636916a73997dcebb9222f0a86ab2c7d7e4e\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46665908389\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.3.asplugin",
+          "size": 4642911,
+          "digest": "sha256:3efca53f3a5d23a1853298bf92036312c097c45151c1beb1bb911b5b92dcebcb",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.3/ClipboardPlugin-0.5.3.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:fc5c2a9f04ba99cbdf864f8ef26323289defc4e15b0d5628f603af1bef848fce",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.3/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.5.2",
+      "body": "# ClipboardPlugin 0.5.2\r\n\r\n- Compact bottom-panel indicator: Clipboard / Буфер обмена appears only as the title; the value is Recording, Paused or Recording error (localized).\r\n- Clicking the indicator still opens history. No clipboard contents in the indicator.\r\n- No changes to capture, privacy, hotkeys, storage, quick paste, settings or API v1.\r\n- Includes all changes from 0.5.1; existing history and settings are preserved.\r\n\r\nРусский: убрано повторение заголовка индикатора. Отображается только состояние записи, паузы или ошибки. Клик открывает историю, данные не меняются.\r\n\nSource commit: 57fa481229fb8c09dcd1034ed5a7ea409e17975d\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46606960210\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.2.asplugin",
+          "size": 4543627,
+          "digest": "sha256:168ca7b700a7ac8f42329a243b018aef3ceae94f28678044a847c201a5500f80",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.2/ClipboardPlugin-0.5.2.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:018e0607176d1ca769ba7b65925153ea90397e2159d5730530d7ac46524469b6",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.2/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.5.1",
+      "body": "# ClipboardPlugin 0.5.1\r\n\r\n- Geometry-based icons throughout history, quick access and image viewer, independent of installed fonts. Blue pin, gold favorite, localized tooltips and compact additional-action menus.\r\n- Independent history shortcut, Ctrl+Shift+H by default when free. Ctrl+Shift+V remains the default quick access shortcut. Both are configurable and can be disabled separately; conflicts preserve the previous registration.\r\n- Quick access shows thumbnails and a selected image preview. Text entries keep the compact list layout.\r\n- Existing settings, history, privacy policy, capture and paste logic preserved. No new dependencies or schema migration.\r\n- Pre-release pending workstation acceptance.\r\n\r\nРусский: исправлены значки и активные состояния, добавлено отдельное сочетание для истории Ctrl+Shift+H, быстрый доступ теперь показывает миниатюры и выбранное изображение. Оба сочетания настраиваются независимо. История и настройки сохраняются.\r\n\nSource commit: 2c0fe8c01845bce4cd79cb547b522d05fcf9926d\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46605418765\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.1.asplugin",
+          "size": 4544049,
+          "digest": "sha256:3b5ef5aa9ef807aab31ead6f6bdfad23a85806852efa2b0fe917e5df0c454eec",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.1/ClipboardPlugin-0.5.1.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:cf933cda4ac1708ced568ede9dc5066e4d63250a777cf268e752e36d8df13ccc",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.1/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.5.0",
+      "body": "# ClipboardPlugin 0.5.0\r\n\r\n- Native-resolution preview, lightweight thumbnails, draggable persistent divider, compact actions and contextual row actions. Format selector hidden for single-format entries. Local timestamps, source, size and image dimensions.\r\n- Separate image viewer: double-click/Open image, Fit, 100%, wheel zoom, pan, explicit PNG export and Esc. Viewer lifetime tied to manager.\r\n- Quick access remembers the original foreground window and focused field. Enter/double click requests rich paste, Shift+Enter plain text, Ctrl+C copies only, arrows navigate, Esc closes. Revalidate window, process lifetime, clipboard sequence and focus before sending Ctrl+V. No elevation/UIPI bypass. Copy-only fallback; no assertion that the target accepted the data. Focus and input cannot be atomic on Windows.\r\n- Recording state and Settings in the manager. Preserves 0.4.1 history, settings, privacy exclusions, pause and update source. No database migration.\r\n- RU/EN inherited from AppShelf; preliminary release pending real workstation acceptance.\r\n\r\nРусский: увеличенный предпросмотр оригинала, изменяемая ширина панели, компактные действия и контекстные команды, отдельный просмотрщик с масштабированием, быстрый доступ с вставкой в исходное поле и безопасным резервным копированием в буфер, состояние записи и настройки в менеджере. Ручная приёмка обязательна.\r\n\nSource commit: acb5c754f1cca8f2829739f41e518ab3c6baa1b9\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46592855247\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.0.asplugin",
+          "size": 4536889,
+          "digest": "sha256:848d471a63d32bd69e8aff3e2741651ac0b9b26658a5fda308af88a2fba58488",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.0/ClipboardPlugin-0.5.0.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:d60fa05714be472516e24b1625c69863e71dcf0dfdca665901f5f1305e06ab13",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.0/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.4.1",
+      "body": "# ClipboardPlugin 0.4.1\r\n\r\n- Capture starts on enabling the plugin; Pause / Resume stays available and intentional pause survives restart. Existing history preserved, no retroactive capture. Unencrypted local history: avoid copying secrets.\r\n- Capture allowed while own UI is foreground; password-manager exclusions, custom exclusions and restore/privacy markers remain enforced. Session diagnostics show bounded rejected EXE basenames and exact fixed privacy marker names; never store or log these diagnostics.\r\n- Optional Clipboard bottom-panel indicator opens history on click, using AppShelf API v1. Default Ctrl+Shift+V when free, with existing shortcut settings; quick search focused. Native window icon.\r\n- Russian/English follows AppShelf. Automatic external paste still disabled. No core modifications.\r\n\r\nРусский: запись начинается при включении плагина, ручная пауза сохраняется. Скриншоты при активном окне плагина разрешены, исключения и маркеры приватности сохранены. Диагностика показывает имя исключённого EXE или маркер только в памяти. Индикатор нижней панели открывает историю, Ctrl+Shift+V — быстрый доступ. Добавлена иконка окна. Требуется проверка на рабочем ПК.\r\n\nSource commit: e4a774d8f5a795724dc83cb0dacaf9bf86ef592d\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46569619620\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.4.1.asplugin",
+          "size": 4448706,
+          "digest": "sha256:154117fd6ee5c39e46bbe11e001e53b0db9e1de68163b7375f1116a0fc44828d",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.4.1/ClipboardPlugin-0.4.1.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:b97360daecc945c4a356e07a220e78ed8c64d6643da7bf6d44f4686ef7846e57",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.4.1/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.4.0",
+      "body": "# ClipboardPlugin 0.4.0 — Rust\r\n\r\nRust + Iced replaces the C#/WPF implementation as the primary development line. This release remains a pre-release until real workstation acceptance.\r\n\r\n- Canonical ID: mishakov1c.clipboard. GitHub update source: mishakov1c/app_shelf_clipboard. Canonical tag v0.4.0.\r\n- Improved handling of clipboard changes and delayed rendering: up to five independently validated attempts; 20 ms waits for busy or changed state, fresh owner/sequence each time. Session diagnostics show retries and recovered changes. No guarantee of capturing overwritten clips.\r\n- Rounded navy UI, no light theme, language follows AppShelf (RU/EN).\r\n- Install via Plugin manager, or check plugin previews in AppShelf for existing canonical plugin installations. Disable the experimental Clipboard Rust Preview before installing; its history is separate. No automatic migration; old data remains untouched. Explicit recording consent each session.\r\n- History is local and unencrypted. Automatic paste remains disabled. No PIN or data backup. Do not copy secrets while recording.\r\n\r\nРусский: основная версия переведена на Rust + Iced. Добавлены ограниченные повторные попытки захвата при изменении буфера и счётчики восстановлений. Язык наследуется от AppShelf. Обновления из GitHub подключены для обычного ID. Экспериментальный плагин необходимо отключить; его история остаётся отдельно. Для нового плагина нужно включить запись. Реальная приёмка на ПК ещё необходима.\r\n\nSource commit: 2f90e2da174e827f0057590c45d739e64d6a1504\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46471677362\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.4.0.asplugin",
+          "size": 4441101,
+          "digest": "sha256:5b8486f72a88675ebba3972cb719cf6bb5793fca16300bf74265fcb4dcefd2b2",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.4.0/ClipboardPlugin-0.4.0.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:fcdcb141664afff1413333aa031aa3537abe0670ffdbd80dc2a44d5611355a68",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.4.0/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
+      "tag_name": "rust-preview-v0.1.1",
+      "body": "# Clipboard Rust Preview 0.1.1 — experimental\r\n\r\n## Что нового\r\n- В настройках появился раздел «Диагностика записи»: число сохранённых клипов, дубликаты, исключения владельца и активного приложения, маркеры приватности, изменение содержимого буфера, неподдерживаемые форматы, недоступные данные, превышение размера, занятость буфера и ошибки хранения.\r\n- Счётчики текущего сеанса, последние 12 результатов. Обновление и сброс вручную. Диагностика не записывает содержимое, пути или имена приложений на диск.\r\n- Скруглённые кнопки, поля, списки и панели; тёмно-синяя палитра вместо серой. Светлая тема удалена.\r\n- Правила захвата пока не изменены: версия предназначена для поиска причины пропуска клипов, а не заявленного исправления пропуска.\r\n\r\n## Обновление\r\nУстановите `ClipboardRustPreview-0.1.1.asplugin` поверх версии 0.1.0 через менеджер плагинов AppShelf. Не удаляйте старый плагин или его данные. ID остаётся `mishakov1c.clipboard.rustpreview`, путь истории и схема не меняются. После обновления включите плагин и явно разрешите запись заново. Обновление через GitHub пока не подключено: C# и Rust используют один репозиторий и разные ID. Для безопасного онлайн-обновления нужен отдельный канал релизов. C#-версия не затрагивается.\r\n\r\n## Проверка пропусков\r\nОткройте настройки, сбросьте счётчики, повторите копирование текста и скриншотов, затем нажмите «Обновить диагностику». Сравните причины пропуска; не отправляйте содержимое личных клипов. Счётчики отражают полученные уведомления Windows, а не гарантированное число всех операций копирования.\r\n\r\n## English\r\nDiagnostic preview with session-only capture outcome counters and the last 12 outcomes, manual refresh/reset, rounded navy dark-only UI and no theme switch. Capture policies and schema unchanged. Install manually over 0.1.0 using AppShelf's plugin manager; enable and grant fresh session recording consent. Existing Rust preview data is retained by the same plugin ID and path; no C# migration. The mixed-repository update feed is deliberately disabled. This is a diagnostic release, not a verified fix for missing screenshots. Actual PC acceptance remains pending.\r\n\r\nHistory remains local and **unencrypted**. Never record passwords, tokens or other secrets. No PIN, automatic external paste or plugin-data backup. Verify the SHA-256 file. Source and GPL-3.0 license are available at the release tag.\r\n\nSource commit: 70decbb2f8b2bae3cffc18eaa5054c4553cd6714\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46460955192\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardRustPreview-0.1.1.asplugin",
+          "size": 4427144,
+          "digest": "sha256:2843b2189090bdb89a86818708dc2d38d5e0bf917aae8c1d06b7c8ba8663efcf",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/rust-preview-v0.1.1/ClipboardRustPreview-0.1.1.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 103,
+          "digest": "sha256:83e54ea3d4b7de3b6cb432912604f83a5fd774843f54bcbe73a1ecbc79f47d0c",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/rust-preview-v0.1.1/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
+      "tag_name": "rust-preview-v0.1.0",
+      "body": "# Clipboard Rust Preview 0.1.0 — experimental\r\n\r\nSeparate Rust + Iced implementation of the AppShelf clipboard history plugin. This is an early experimental prerelease for manual Windows testing, not a stable replacement for the C# plugin.\r\n\r\n## Features\r\n- Explicit opt-in recording for the current session, pause/resume, local history.\r\n- Unicode text, HTML, RTF, supported PNG/DIB images and file paths; deduplication, search, filters, favorites, pins, preview and deletion.\r\n- Compact quick access, configurable Ctrl+Shift shortcut, explicit formatted or plain-text copy.\r\n- Built-in password-manager exclusions, editable EXE exclusions, Windows privacy marker handling.\r\n- Separate host and UI processes; UI closes independently.\r\n\r\n## Install\r\nDownload `ClipboardRustPreview-0.1.0.asplugin`, install it through the AppShelf plugin manager, enable the plugin and open its settings to explicitly allow recording. Tested against AppShelf 2.26.0 runtime. Windows x64 experimental build. The existing C# plugin is separate; disable it during testing to avoid simultaneous recording and shortcut conflicts.\r\n\r\n## Privacy and limitations\r\n- Recording starts disabled every session. History is **local and unencrypted**; do not record passwords, tokens or other confidential information. Exclusions cannot guarantee detection of all secrets.\r\n- Separate ID `mishakov1c.clipboard.rustpreview`; fresh history/settings, no C# migration or deletion. No plugin-data backup manifest.\r\n- Automatic paste into external applications is disabled in this preview. Copy explicitly, then paste manually.\r\n- No PIN or encryption. Some image layouts and clipboard events may be skipped; physical-workstation acceptance and candidate-specific long-duration resource measurements remain pending.\r\n- CI uses disposable synthetic clipboard data. The lab resource workload targets <=20 MiB background and <=50 MiB with the manager open; measurements are not a guarantee for this release on every machine.\r\n- Verify SHA-256 using `SHA256SUMS.txt`. Source and build instructions are available at the release tag (GPL-3.0 license in the repository).\r\n\r\n## Русский\r\nЭкспериментальная версия для проверки на реальном ПК. Установите пакет через менеджер плагинов AppShelf, включите его и разрешите запись в настройках. История хранится отдельно от C#-версии, без шифрования. Не записывайте конфиденциальные данные. Автоматическая вставка отключена: копируйте запись и вставляйте вручную. Миграции, PIN и автоматического бэкапа истории нет. Стабильный релиз не заявляется.\r\n\nSource commit: b8ce5d494406ebf783628410ddf2c9d7afd625eb\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46446394613\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardRustPreview-0.1.0.asplugin",
+          "size": 4412407,
+          "digest": "sha256:85201c9cc0b8111e910af82fce8ed30173e5b8b6c9270fcc14efaffd83f776f7",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/rust-preview-v0.1.0/ClipboardRustPreview-0.1.0.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 103,
+          "digest": "sha256:d268ea86ae6376548ba54240ca6b505b3882acaba7020ede94c678c18605fe85",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/rust-preview-v0.1.0/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.3.0",
+      "body": "Development preview; not a stable release. Requires AppShelf 2.26.0 and .NET 8 Desktop Runtime x64.\r\n\r\nRecording is explicitly opt-in per process. History is not encrypted; PIN, quick window and paste are not available in 0.3.0. Use synthetic data only.\r\nSchema v2 migration is transactional; downgrading to 0.2.0 requires a compatible backup.\r\nInstall or update via AppShelf plugin manager with prereleases enabled, or download the .asplugin asset.\r\nWindows CI, capture/UI acceptance and synthetic stress tests passed. Raw DIB capture remains independently unverified.",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.3.0.asplugin",
+          "size": 1179112,
+          "digest": "sha256:75212ef3340c68a2428a6bad5d5be22be316f2ae27a6ffaaae6539095923436b",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.3.0/ClipboardPlugin-0.3.0.asplugin"
+        }
+      ]
+    }
+  ]
+}
