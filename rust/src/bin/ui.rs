@@ -361,7 +361,7 @@ fn main()->iced::Result{
     }
    })
   ]))
-  .run_with(||(App::new(),if quick{iced::widget::text_input::focus(search_id())}else{Task::none()}))
+  .run_with(move ||(App::new(),if quick{iced::widget::text_input::focus(search_id())}else{Task::none()}))
 }
 
 

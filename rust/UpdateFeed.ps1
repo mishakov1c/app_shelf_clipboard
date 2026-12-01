@@ -19,11 +19,12 @@ public static class FeedTest {
   return "{\"tag_name\":\""+tag+"\",\"draft\":false,\"prerelease\":"+(preview?"true":"false")+",\"assets\":[{\"name\":\""+name+"\",\"size\":"+size+",\"digest\":\"sha256:"+digest+"\",\"browser_download_url\":\"https://github.com/"+repo+"/releases/download/"+tag+"/"+name+"\"}]}";
  }
  public static void Run(string repo,string digest,long size) {
-  string old=Release(repo,"v0.3.0","ClipboardPlugin-0.3.0.asplugin",digest,size,true);
+  string legacy=Release(repo,"v0.3.0","ClipboardPlugin-0.3.0.asplugin",digest,size,true);
+  string old=Release(repo,"v0.4.0","ClipboardPlugin-0.4.0.asplugin",digest,size,true);
   string experimental=Release(repo,"rust-preview-v0.9.0","ClipboardRustPreview-0.9.0.asplugin",digest,size,true);
   string current=Release(repo,"v0.4.1","ClipboardPlugin-0.4.1.asplugin",digest,size,true);
-  string feed="["+old+","+experimental+","+current+"]";
-  var choices=AppUpdate.SelectPluginReleasesFromJson(feed,repo,"0.3.0");
+  string feed="["+legacy+","+old+","+experimental+","+current+"]";
+  var choices=AppUpdate.SelectPluginReleasesFromJson(feed,repo,"0.4.0");
   if(choices.Length!=1||choices[0].Version!="0.4.1"||choices[0].Asset!="ClipboardPlugin-0.4.1.asplugin"||choices[0].Sha256.ToLowerInvariant()!=digest||!choices[0].Preview)throw new Exception("Canonical release selection failed");
   if(AppUpdate.SelectPluginReleasesFromJson(feed,repo,"0.4.1").Length!=0)throw new Exception("Same/old/experimental release offered");
   string next=Release(repo,"v0.4.2","ClipboardPlugin-0.4.2.asplugin",digest,size,true);
