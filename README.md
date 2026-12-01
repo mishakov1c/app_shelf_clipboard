@@ -2,7 +2,7 @@
 
 Local clipboard history manager for [AppShelf](https://github.com/mishakov1c/app_shelf) on Windows x64. Rust + Iced (software renderer), SQLite bundled; no .NET/WPF dependency for the plugin itself.
 
-**Development line:** 0.5.5 Rust/Iced release candidate, published as a GitHub Pre-release after CI. Historical C# source and package remain at [v0.3.0](https://github.com/mishakov1c/app_shelf_clipboard/tree/v0.3.0); the separate Rust experiment remains at [rust-preview-v0.1.1](https://github.com/mishakov1c/app_shelf_clipboard/tree/rust-preview-v0.1.1). Old implementations are not built by the canonical workflow.
+**Development line:** 0.5.5 Rust/Iced, accepted for the first stable release on 02.12.2026. See [v0.5.5](https://github.com/mishakov1c/app_shelf_clipboard/releases/tag/v0.5.5) for the current publication status. Historical C# source and package remain at [v0.3.0](https://github.com/mishakov1c/app_shelf_clipboard/tree/v0.3.0); the separate Rust experiment remains at [rust-preview-v0.1.1](https://github.com/mishakov1c/app_shelf_clipboard/tree/rust-preview-v0.1.1). Old implementations are not built by the canonical workflow.
 
 ## Install / update
 
@@ -27,6 +27,6 @@ Windows x64 with Rust stable and PowerShell:
 .\Build.ps1
 ```
 
-Produces `artifacts/ClipboardPlugin-0.5.5.asplugin`. Normal development is CI-first: only targeted local checks; do not repeatedly build packages for manual installation. The root manifest is the release source. Rust source, synthetic Windows tests and build lockfile are in `rust/`. CI runs the full acceptance suite, native package audit and pinned AppShelf upgrade/reinstall tests. An explicit `release-beta: ClipboardPlugin 0.5.5` commit pushed by the user on `feature/**` or `fix/**` may publish the exact tested package with SHA-256 as a GitHub Pre-release, never stable or latest. Plugin versions remain numeric X.Y.Z; subsequent previews increment the version. No merge with main or agent push is part of this process. Real workstation acceptance remains unverified.
+Produces `artifacts/ClipboardPlugin-0.5.5.asplugin`. Normal development is CI-first: only targeted local checks; do not repeatedly build packages for manual installation. The root manifest is the release source. Rust source, synthetic Windows tests and build lockfile are in `rust/`. CI runs the full acceptance suite, native package audit and pinned AppShelf upgrade/reinstall tests. An explicit `release-beta: ClipboardPlugin 0.5.5` commit pushed by the user on `feature/**` or `fix/**` may publish the exact tested package with SHA-256 as a GitHub Pre-release, never stable or latest. Plugin versions remain numeric X.Y.Z; subsequent previews increment the version. Stable promotion requires explicit user approval and verification of the already tested package; no rebuild or retag. Real workstation acceptance: RDP 0.5.5, preview width/wrapping/font 0.5.4, screenshot capture and OpenCode image paste 0.5.3 passed. Long-running resource acceptance deferred; history remains unencrypted, PIN not implemented.
 
 See [roadmap](ROADMAP.md). GPL-3.0-only, see [LICENSE](LICENSE).

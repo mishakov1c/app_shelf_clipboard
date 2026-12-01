@@ -90,6 +90,6 @@ Canonical plugin ID mishakov1c.clipboard, version 0.4.0. GitHub update source is
 See [release notes](RELEASE-NOTES-0.5.4.md) for the current RDP transport exception, bounded owner retries and full-width text preview. Earlier stages above are historical. The RDP exception is restricted to verified Windows system-directory rdpclip.exe/mstsc.exe in the current session, only the explicit history-deny DWORD; all other denials remain. Actual RDP and resource acceptance are pending.
 
 
-## 0.5.5 follow-up (current candidate)
+## 0.5.5 follow-up (accepted release)
 
-The real RDP test of 0.5.4 showed both DWORD markers explicitly deny history/cloud. The first exception worked and the cloud flag blocked capture. For the already verified system-directory RDP transport in the same session, both explicit deny DWORDs now permit local history. No cloud upload exists; other privacy markers, malformed/unreadable values and owner/foreground exclusions remain enforced. See [release notes](RELEASE-NOTES-0.5.5.md). Real RDP acceptance is pending.
+The real RDP test of 0.5.4 showed both DWORD markers explicitly deny history/cloud. The first exception worked and the cloud flag blocked capture. For the already verified system-directory RDP transport in the same session, both explicit deny DWORDs now permit local history. No cloud upload exists; other privacy markers, malformed/unreadable values and owner/foreground exclusions remain enforced. See [release notes](RELEASE-NOTES-0.5.5.md). Real RDP acceptance passed on 02.12.2026; long-running resource acceptance deferred.

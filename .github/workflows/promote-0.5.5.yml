@@ -1,0 +1,58 @@
+name: Promote accepted ClipboardPlugin 0.5.5
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/promote-0.5.5.yml'
+permissions:
+  contents: read
+jobs:
+  promote:
+    if: github.event.head_commit.message == 'release: ClipboardPlugin 0.5.5 stable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: clipboard-preview-publication
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v0.5.5
+      SOURCE: b6488c9d025cc6176fde926225902970695c3f31
+      DIGEST: 9f267865c2a7ae71d3481faa6d8bcd7241b04da21ac2c5903a51c0c951b32f50
+      CHECKSUM_DIGEST: 3904f31a5cb782d72fa13e2d02563f5ddbc7d04887d98b7c3f51b854105a9074
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify existing accepted package and promote without rebuilding
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = mishakov1c/app_shelf_clipboard
+          git merge-base --is-ancestor "$SOURCE" HEAD
+          git diff --exit-code "$SOURCE" HEAD -- rust/src rust/Cargo.toml rust/Cargo.lock plugin.json Build.ps1 scripts/publish_update_feed.py
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46705355685" > run.json
+          jq -e --arg sha "$SOURCE" '.head_sha == $sha and .status == "completed" and .conclusion == "success"' run.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > before.json
+          jq -e --arg sha "$SOURCE" --arg d "sha256:$DIGEST" --arg c "sha256:$CHECKSUM_DIGEST" '
+            .id == 465169006 and .draft == false and .target_commitish == $sha and
+            (.assets | length == 2 and any(.name == "ClipboardPlugin-0.5.5.asplugin" and .digest == $d and .size == 4645623) and any(.name == "SHA256SUMS.txt" and .digest == $c))' before.json
+          mkdir verify
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verify
+          printf '%s  %s\n' "$DIGEST" verify/ClipboardPlugin-0.5.5.asplugin | sha256sum --strict -c -
+          printf '%s  %s\n' "$CHECKSUM_DIGEST" verify/SHA256SUMS.txt | sha256sum --strict -c -
+          (cd verify && sha256sum --strict -c SHA256SUMS.txt)
+          cp rust/RELEASE-NOTES-0.5.5.md notes.md
+          printf '\nAccepted source: %s\n\nCI: https://github.com/%s/actions/runs/46705355685\n\nStable promotion: https://github.com/%s/actions/runs/%s\n' "$SOURCE" "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --title "ClipboardPlugin 0.5.5 — Stable" --notes-file notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > after.json
+          jq -e '.draft == false and .prerelease == false' after.json
+          diff <(jq -S '.assets | map({id,name,size,digest})' before.json) <(jq -S '.assets | map({id,name,size,digest})' after.json)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE"
+          python3 scripts/publish_update_feed.py --expected-tag "$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,assets
