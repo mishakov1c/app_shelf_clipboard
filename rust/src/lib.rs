@@ -6,10 +6,14 @@ pub mod preferences;
 pub mod restore;
 pub mod privacy;
 pub mod diagnostics;
+pub mod manager_requests;
+pub mod format_labels;
+pub mod window_focus;
 use diagnostics::Outcome;
 pub const CANDIDATE:bool=cfg!(feature="candidate");
 pub const CANDIDATE_ID:&str="mishakov1c.clipboard";
-pub const CANDIDATE_VERSION:&str="0.5.2";
+pub const CANDIDATE_VERSION:&str="0.5.3";
+pub const TEST_BUILD_ID:&str=CANDIDATE_VERSION;
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
 #[link(name="user32")] extern "system" {
@@ -21,6 +25,7 @@ type Hwnd=*mut c_void;
 }
 #[link(name="kernel32")] extern "system" {
  fn GlobalLock(h:Hwnd)->*const u16; fn GlobalUnlock(h:Hwnd)->i32; fn GlobalSize(h:Hwnd)->usize;
+ fn GetLastError()->u32; fn SetLastError(error:u32);
 }
 const FORMAT_BUDGET:usize=storage::MAX_ITEM-1024;
 const WIDTH:usize=320; const HEIGHT:usize=240;
@@ -66,14 +71,28 @@ impl Drop for ClipboardGuard{fn drop(&mut self){unsafe{CloseClipboard();}}}
 struct LockGuard(Hwnd);
 impl Drop for LockGuard{fn drop(&mut self){unsafe{GlobalUnlock(self.0);}}}
 fn registered(name:&str)->Option<u32>{
+ #[cfg(test)]if synthetic_clipboard::enabled(){return Some(synthetic_clipboard::id(name));}
  let wide:Vec<u16>=name.encode_utf16().chain(Some(0)).collect();
  let id=unsafe{RegisterClipboardFormatW(wide.as_ptr())};(id!=0).then_some(id)
 }
-fn available(id:u32)->bool{unsafe{IsClipboardFormatAvailable(id)!=0}}
-fn sequence()->u32{unsafe{GetClipboardSequenceNumber()}}
+fn available(id:u32)->bool{
+ #[cfg(test)]if let Some(value)=synthetic_clipboard::available(id){return value;}
+ unsafe{IsClipboardFormatAvailable(id)!=0}
+}
+fn sequence()->u32{
+ #[cfg(test)]if let Some((_,seq))=synthetic_clipboard::identity(){return seq;}
+ unsafe{GetClipboardSequenceNumber()}
+}
 pub fn clipboard_sequence()->u32{sequence()}
-pub fn owner_pid()->u32{unsafe{let mut pid=0;GetWindowThreadProcessId(GetClipboardOwner(),&mut pid);pid}}
+pub fn owner_pid()->u32{
+ #[cfg(test)]if let Some((owner,_))=synthetic_clipboard::identity(){return owner;}
+ unsafe{let mut pid=0;GetWindowThreadProcessId(GetClipboardOwner(),&mut pid);pid}
+}
 fn read_raw(id:u32,remaining:usize)->Result<Vec<u8>,Outcome>{unsafe{
+ #[cfg(test)]if let Some(result)=synthetic_clipboard::raw(id){
+  let bytes=result?;if bytes.is_empty(){return Err(Outcome::Unavailable);}
+  return if bytes.len()>remaining{Err(Outcome::TooLarge)}else{Ok(bytes)};
+ }
  let h=GetClipboardData(id);if h.is_null(){return Err(Outcome::Unavailable);}
  let n=GlobalSize(h);if n==0{return Err(Outcome::Unavailable);}if n>remaining{return Err(Outcome::TooLarge);}
  let p=GlobalLock(h);if p.is_null(){return Err(Outcome::Unavailable);}
@@ -102,18 +121,39 @@ fn parse_drop(raw:&[u8],remaining:usize)->Option<Vec<u8>>{
  if !end||paths.is_empty(){return None;}
  let data=serde_json::to_vec(&paths).ok()?;(data.len()<=remaining).then_some(data)
 }
-fn marker_allows(id:u32)->bool{!available(id)||read_raw(id,4).is_ok_and(|b|b==[1,0,0,0])}
-fn read_snapshot(owner:u32,expected:u32,general:bool)->Result<Snapshot,Outcome>{
+fn marker_state(id:u32)->diagnostics::MarkerState{unsafe{
+ #[cfg(test)]if synthetic_clipboard::enabled(){
+  if !available(id){return diagnostics::MarkerState::Absent;}
+  return match synthetic_clipboard::raw(id).unwrap(){
+   Ok(bytes)=>diagnostics::classify_marker(Ok(bytes.len()),||Ok(bytes[..4].try_into().unwrap())),
+   Err(_)=>diagnostics::MarkerState::ReadError
+  };
+ }
+ if !available(id){return diagnostics::MarkerState::Absent;}
+ let h=GetClipboardData(id);if h.is_null(){return diagnostics::MarkerState::ReadError;}
+ SetLastError(0);let size=GlobalSize(h);
+ let size=if size==0&&GetLastError()!=0{Err(())}else{Ok(size)};
+ diagnostics::classify_marker(size,||{
+  let p=GlobalLock(h);if p.is_null(){return Err(());}
+  let _guard=LockGuard(h);let mut bytes=[0;4];std::ptr::copy_nonoverlapping(p as *const u8,bytes.as_mut_ptr(),4);Ok(bytes)
+ })
+}}
+// A fresh snapshot is retried first; only the final attempt may omit unavailable formats.
+fn optional_format(result:Result<Vec<u8>,Outcome>,partial:bool,format:u8)->Result<Option<Vec<u8>>,Outcome>{
+ match result{Ok(bytes)=>Ok(Some(bytes)),Err(Outcome::Unavailable) if partial=>{diagnostics::omit(format);Ok(None)},Err(e)=>Err(e)}
+}
+fn read_snapshot(owner:u32,expected:u32,general:bool,partial:bool)->Result<Snapshot,Outcome>{
  if owner_pid()!=owner||sequence()!=expected{return Err(Outcome::Changed);}
  for name in ["ExcludeClipboardContentFromMonitorProcessing","Clipboard Viewer Ignore","ClipboardViewerIgnore","KeePassClipboard"]{
   if available(registered(name).ok_or(Outcome::Unavailable)?){diagnostics::reason(name);return Err(Outcome::PrivateMarker);}
  }
- for name in ["CanIncludeInClipboardHistory","CanUploadToCloudClipboard"]{if !marker_allows(registered(name).ok_or(Outcome::Unavailable)?){diagnostics::reason(name);return Err(Outcome::PrivateMarker);}}
+ diagnostics::check_markers(|index|registered(diagnostics::MARKER_NAMES[index]).map(marker_state).ok_or(Outcome::Unavailable))?;
  let mut parts=Vec::new();let mut remaining=FORMAT_BUDGET;
  let html=registered("HTML Format").ok_or(Outcome::Unavailable)?;let rtf=registered("Rich Text Format").ok_or(Outcome::Unavailable)?;let png=registered("PNG").ok_or(Outcome::Unavailable)?;
  for (id,name,wide) in [(13,"unicode",true),(html,"html",false),(rtf,"rtf",false)]{
   if !available(id){continue;}
-  let raw=read_raw(id,remaining)?;let data=trim_text(&raw,wide).ok_or(Outcome::Unsupported)?;
+  let mask=match name{"unicode"=>1,"html"=>2,_=>4};
+  let Some(raw)=optional_format(read_raw(id,remaining),partial,mask)?else{continue;};let data=trim_text(&raw,wide).ok_or(Outcome::Unsupported)?;
   if data.is_empty(){continue;}
   let valid=match name{
    "unicode"=>{let units=data.chunks_exact(2).map(|b|u16::from_le_bytes([b[0],b[1]])).collect::<Vec<_>>();
@@ -121,29 +161,32 @@ fn read_snapshot(owner:u32,expected:u32,general:bool)->Result<Snapshot,Outcome>{
    "html"=>data==HTML,"rtf"=>data==RTF,_=>false};
   if !general&&!valid{return Err(Outcome::Unsupported);}if name=="unicode"&&String::from_utf16(&data.chunks_exact(2).map(|b|u16::from_le_bytes([b[0],b[1]])).collect::<Vec<_>>()).is_err(){return Err(Outcome::Unsupported);}remaining-=data.len();parts.push(Part::new(name,data));
  }
- if available(png){
-  let raw=read_raw(png,remaining)?;
+  let mut has_png=false;
+  if available(png){if let Some(raw)=optional_format(read_raw(png,remaining),partial,8)?{
   let data=if general{let end=preview::png_extent(&raw).ok_or(Outcome::Unsupported)?;raw[..end].to_vec()}else{if !exact_fixture(&raw,PNG){return Err(Outcome::Unsupported);}PNG.to_vec()};
-  remaining-=data.len();parts.push(Part::new("png",data));
- }else if available(8)||available(17){
+   remaining-=data.len();parts.push(Part::new("png",data));has_png=true;
+  }}
+  if !has_png&&(available(8)||available(17)){
   // Windows may synthesize DIBV5 from DIB and vice versa. Identify exact
   // explicitly supplied fixtures rather than confusing synthesized formats.
-  let mut matched=None;let mut read_failure=Outcome::Unsupported;
+   let mut matched=None;let mut read_failure=Outcome::Unsupported;let mut unavailable=false;let mut readable=false;
   if available(17){if let Ok(raw)=read_raw(17,remaining){let v=dibv5();if exact_fixture(&raw,&v){matched=Some(Part::new("dibv5",v));}}}
   if matched.is_none()&&available(8){if let Ok(raw)=read_raw(8,remaining){for seed in [1u8,2]{let v=image(seed);if exact_fixture(&raw,&v){matched=Some(Part::new("dib",v));break;}}}}
   if general&&matched.is_none(){
-   for (id,name) in [(17,"dibv5"),(8,"dib")]{
-    if available(id){match read_raw(id,remaining){Ok(raw)=>{if let Some(end)=preview::dib_extent(&raw){matched=Some(Part::new(name,raw[..end].to_vec()));break;}},Err(e)=>read_failure=e}}
+    for (id,name) in [(17,"dibv5"),(8,"dib")]{
+     if available(id){match read_raw(id,remaining){Ok(raw)=>{readable=true;if let Some(end)=preview::dib_extent(&raw){matched=Some(Part::new(name,raw[..end].to_vec()));break;}},Err(e)=>{unavailable|=e==Outcome::Unavailable;if read_failure==Outcome::Unsupported||e!=Outcome::Unavailable{read_failure=e;}}}}
    }
   }
-  let p=matched.ok_or(read_failure)?;remaining-=p.data.len();parts.push(p);
+   if let Some(p)=matched{remaining-=p.data.len();parts.push(p);}
+   else if general&&partial&&unavailable&&!readable&&read_failure==Outcome::Unavailable{diagnostics::omit(8);}
+   else{return Err(if readable{Outcome::Unsupported}else{read_failure});}
  }
  if available(15){
-  let raw=read_raw(15,remaining)?;
+   if let Some(raw)=optional_format(read_raw(15,remaining),partial,16)?{
   let p=if general{Part::new("files",parse_drop(&raw,remaining).ok_or(Outcome::Unsupported)?)}else{let seed=[1u8,2].into_iter().find(|&seed|exact_fixture(&raw,&file_drop(seed))).ok_or(Outcome::Unsupported)?;file_part(seed)};
-  if p.data.len()>remaining{return Err(Outcome::Unsupported);}parts.push(p);
+   if p.data.len()>remaining{return Err(Outcome::Unsupported);}parts.push(p);}
  }
- if sequence()!=expected||owner_pid()!=owner{return Err(Outcome::Changed);}if parts.is_empty(){return Err(Outcome::Unsupported);}
+  if sequence()!=expected||owner_pid()!=owner{return Err(Outcome::Changed);}if parts.is_empty(){return Err(if diagnostics::omitted()!=0{Outcome::Unavailable}else{Outcome::Unsupported});}
  Ok(snapshot(parts))
 }
 pub struct Store(storage::Store);
@@ -176,15 +219,15 @@ impl Store{
   self.0.seed_text_lab(clips,storage::now_ms()).map_err(|e|e.to_string())
  }
 }
-// Return true only if the clipboard was temporarily busy. Policy and format
-// rejections are terminal. The caller retains a sequence baseline across opt-in.
-pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool,policy:&privacy::Policy)->Result<Outcome,String>{
+// Busy/changed/unavailable snapshots are retried by the caller. Policy, malformed
+// formats and size failures remain terminal; only the final attempt may omit unavailable data.
+pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool,policy:&privacy::Policy,partial:bool)->Result<Outcome,String>{
  if owner==0{return Ok(Outcome::OwnerUnknown);}
  if owner_pid()!=owner||sequence()!=expected{return Ok(Outcome::Changed);}
  if !allowed()||!capture_owner_allowed(owner){return Ok(Outcome::OwnerExcluded);}
  if let Err(e)=privacy::check(policy,owner){return Ok(e);}
  if unsafe{OpenClipboard(h)}==0{return Ok(Outcome::Busy);}
- let clip={let _guard=ClipboardGuard;privacy::check(policy,owner).and_then(|_|read_snapshot(owner,expected,general))};
+ let clip={let _guard=ClipboardGuard;privacy::check(policy,owner).and_then(|_|read_snapshot(owner,expected,general,partial))};
  let mut clip=match clip{Ok(v)=>v,Err(e)=>return Ok(e)};
  if owner_pid()!=owner||sequence()!=expected{return Ok(Outcome::Changed);}
  if let Err(e)=privacy::check(policy,owner){return Ok(e);}
@@ -193,18 +236,21 @@ pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool,policy:&p
 }
 
 
-pub struct Row{pub id:i64,pub key:[u8;32],pub kind:String,pub title:String,pub pinned:bool,pub favorite:bool,pub source:String,pub captured:i64,pub bytes:i64,pub formats:i64}
+pub struct Row{pub id:i64,pub key:[u8;32],pub kind:String,pub title:String,pub pinned:bool,pub favorite:bool,pub source:String,pub captured:i64,pub bytes:i64,pub formats:i64,pub format_names:Vec<String>}
 pub struct Detail{pub body:String,pub rgba:Option<Vec<u8>>,pub image_size:Option<(u32,u32)>}
 pub const THUMB_WIDTH:u32=128;pub const THUMB_HEIGHT:u32=96;
+pub fn history_filter_mask(filter:usize)->Result<i64,String>{
+ match filter{0|4|5=>Ok(0),1=>Ok(1),2=>Ok(8),3=>Ok(16),6=>Ok(32),7=>Ok(2),8=>Ok(4),_=>Err("filter".into())}
+}
 impl Store{
  pub fn readonly(path:&Path)->Result<Option<Self>,String>{if !data_path(path){return Err("Invalid history path".into());}storage::Store::readonly(path).map(|s|s.map(Self)).map_err(|e|e.to_string())}
  pub fn rows(&self,query:&str,filter:usize)->Result<Vec<Row>,String>{
-  let mask=match filter{0|4|5=>0,1=>1,2=>8,3=>16,6=>32,7=>2,8=>4,_=>return Err("filter".into())};
+  let mask=history_filter_mask(filter)?;
   let rows=self.0.list(query,mask,filter==4,filter==5).map_err(|e|e.to_string())?;
   Ok(rows.into_iter().map(|r|{
    let kind=if r.formats&8!=0{"image"}else if r.formats&16!=0{"files"}else{"text"};
    let title=if r.summary.is_empty(){"Image".into()}else{r.summary.chars().take(90).collect()};
-   Row{id:r.id,key:r.key,kind:kind.into(),title,pinned:r.pinned,favorite:r.favorite,source:r.source,captured:r.captured,bytes:r.bytes,formats:r.formats}
+   Row{id:r.id,key:r.key,kind:kind.into(),title,pinned:r.pinned,favorite:r.favorite,source:r.source,captured:r.captured,bytes:r.bytes,formats:r.formats,format_names:Vec::new()}
   }).collect())
  }
  pub fn detail(&self,id:i64)->Result<Detail,String>{
@@ -233,6 +279,9 @@ impl Store{
  pub fn part_names(&self,key:&[u8;32])->Result<Vec<String>,String>{
   let p=self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;
   Ok(p.into_iter().map(|p|p.format).collect())
+ }
+ pub fn list_format_names(&self,key:&[u8;32])->Result<Vec<String>,String>{
+  self.0.format_names(key).map_err(|e|e.to_string())
  }
  pub fn detail_part(&self,key:&[u8;32],format:&str)->Result<Detail,String>{
   let p=self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;
@@ -308,8 +357,84 @@ pub fn lab_allowed()->bool{
  std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&std::env::var("RUNNER_OS").as_deref()==Ok("Windows")
 }
 
+#[cfg(test)]mod synthetic_clipboard{
+ use super::*;
+ use std::{cell::RefCell,collections::HashMap};
+ #[derive(Default)]pub struct Data{pub owner:u32,pub seq:u32,pub formats:HashMap<u32,Result<Vec<u8>,Outcome>>,pub reads:usize,pub change_after:Option<usize>}
+ thread_local!{static DATA:RefCell<Option<Data>>=const{RefCell::new(None)};}
+ pub fn enabled()->bool{DATA.with(|v|v.borrow().is_some())}
+ pub fn id(name:&str)->u32{
+  let names=["ExcludeClipboardContentFromMonitorProcessing","Clipboard Viewer Ignore","ClipboardViewerIgnore","KeePassClipboard","CanIncludeInClipboardHistory","CanUploadToCloudClipboard","HTML Format","Rich Text Format","PNG"];
+  0xc000+names.iter().position(|v|*v==name).expect("known synthetic format") as u32
+ }
+  pub fn identity()->Option<(u32,u32)>{DATA.with(|v|v.borrow().as_ref().map(|m|(m.owner,m.seq)))}
+ pub fn available(id:u32)->Option<bool>{DATA.with(|v|v.borrow().as_ref().map(|m|m.formats.contains_key(&id)))}
+ pub fn raw(id:u32)->Option<Result<Vec<u8>,Outcome>>{DATA.with(|v|{
+  let mut state=v.borrow_mut();let m=state.as_mut()?;m.reads+=1;
+  if m.change_after==Some(m.reads){m.owner+=1;m.seq+=1;}
+  Some(m.formats.get(&id).cloned().unwrap_or(Err(Outcome::Unavailable)))
+ })}
+ struct Guard;
+ impl Drop for Guard{fn drop(&mut self){DATA.with(|v|*v.borrow_mut()=None);diagnostics::clear_reason();}}
+ fn run(data:Data,test:impl FnOnce()){
+  DATA.with(|v|{assert!(v.borrow().is_none());*v.borrow_mut()=Some(data);});let _guard=Guard;diagnostics::clear_reason();test();
+ }
+ fn text(value:&str)->Vec<u8>{value.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes).collect()}
+ fn data()->Data{let mut m=Data{owner:41,seq:17,..Default::default()};m.formats.insert(13,Ok(text("synthetic-text")));m}
+ #[test]fn transient_additional_format_preserves_text_only_on_final_attempt(){
+  let mut m=data();m.formats.insert(id("HTML Format"),Err(Outcome::Unavailable));
+  run(m,||{
+   assert_eq!(read_snapshot(41,17,true,false).err(),Some(Outcome::Unavailable));
+   diagnostics::clear_reason();let clip=read_snapshot(41,17,true,true).unwrap();
+   assert_eq!(clip.parts,vec![Part::new("unicode",text_bytes("synthetic-text"))]);assert_eq!(diagnostics::omitted(),2);
+   let encoded=storage::encode(&clip).unwrap();assert_eq!(storage::decode(&encoded).unwrap(),clip.parts);
+  });
+ }
+ #[test]fn partial_snapshot_rejects_owner_or_sequence_change(){
+  let mut m=data();m.formats.insert(id("HTML Format"),Err(Outcome::Unavailable));m.change_after=Some(2);
+  run(m,||assert_eq!(read_snapshot(41,17,true,true).err(),Some(Outcome::Changed)));
+ }
+ #[test]fn privacy_flags_still_block_partial_capture_before_content(){
+  for name in diagnostics::MARKER_NAMES{for bytes in [vec![0;4],vec![2,0,0,0],vec![1],vec![0;8]]{
+   let mut m=data();m.formats.insert(id(name),Ok(bytes));
+   run(m,||{
+    assert_eq!(read_snapshot(41,17,true,true).err(),Some(Outcome::PrivateMarker));
+    assert_eq!(DATA.with(|v|v.borrow().as_ref().unwrap().reads),1);
+   });
+  }}
+ }
+ #[test]fn malformed_oversized_and_empty_snapshots_are_not_saved_as_partial(){
+  let mut m=data();m.formats.insert(13,Ok(vec![0,0xd8,0,0]));
+  run(m,||assert_eq!(read_snapshot(41,17,true,true).err(),Some(Outcome::Unsupported)));
+  let mut m=data();m.formats.insert(id("HTML Format"),Err(Outcome::TooLarge));
+  run(m,||assert_eq!(read_snapshot(41,17,true,true).err(),Some(Outcome::TooLarge)));
+  let mut m=data();m.formats.insert(13,Err(Outcome::Unavailable));
+  run(m,||assert_eq!(read_snapshot(41,17,true,true).err(),Some(Outcome::Unavailable)));
+ }
+ #[test]fn each_attempt_builds_parts_from_scratch(){
+  let mut first=data();first.formats.insert(id("HTML Format"),Err(Outcome::Unavailable));
+  run(first,||assert_eq!(read_snapshot(41,17,true,false).err(),Some(Outcome::Unavailable)));
+  let mut second=data();second.seq=18;second.formats.insert(13,Ok(text("synthetic-next")));second.formats.insert(id("HTML Format"),Ok(b"<b>next</b>\0".to_vec()));
+  run(second,||{
+   let clip=read_snapshot(41,18,true,false).unwrap();
+   assert_eq!(clip.parts,vec![Part::new("unicode",text_bytes("synthetic-next")),Part::new("html",b"<b>next</b>".to_vec())]);
+   assert_eq!(diagnostics::omitted(),0);
+  });
+ }
+}
+
 #[cfg(test)]mod format_tests{
  use super::*;
+ #[test]fn only_unavailable_formats_can_be_omitted_on_last_attempt(){
+  diagnostics::clear_reason();
+  assert_eq!(optional_format(Err(Outcome::Unavailable),false,2),Err(Outcome::Unavailable));
+  assert_eq!(optional_format(Err(Outcome::Unavailable),true,2),Ok(None));assert_eq!(diagnostics::omitted(),2);
+  for terminal in [Outcome::PrivateMarker,Outcome::OwnerExcluded,Outcome::Changed,Outcome::TooLarge,Outcome::Unsupported]{
+   assert_eq!(optional_format(Err(terminal),true,4),Err(terminal));
+  }
+  assert_eq!(optional_format(Ok(vec![65,0]),true,1),Ok(Some(vec![65,0])));
+  diagnostics::clear_reason();assert_eq!(diagnostics::omitted(),0);
+ }
  #[test]fn exact_and_trim(){
   assert!(exact_fixture(b"abc\0\0",b"abc"));assert!(!exact_fixture(b"abcX",b"abc"));
   assert_eq!(trim_text(&[65,0,0,0,0,0],true),Some(vec![65,0]));

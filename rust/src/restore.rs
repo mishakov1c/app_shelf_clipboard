@@ -53,6 +53,14 @@ fn formats(parts:&[Part],plain:bool)->Option<Vec<(u32,Vec<u8>)>>{
   };
   if data.is_empty(){return None;}out.push((id,data));
  }
+ if !plain&&!parts.iter().any(|p|p.format=="dibv5"){
+  if let Some(png)=parts.iter().find(|p|p.format=="png"){
+   // PNG alone does not advertise CF_DIB to all Windows consumers.
+   // Windows synthesizes CF_DIB/CF_BITMAP from this standard DIBV5 representation.
+   // Generate before opening/emptying the clipboard; keep the original PNG unchanged.
+   out.push((17,super::preview::png_dibv5(&png.data)?));
+  }
+ }
  if out.is_empty(){return None;}
  // Mark every restored snapshot so monitors that honor privacy markers ignore it.
  out.insert(0,(registered("ExcludeClipboardContentFromMonitorProcessing")?,vec![1,0,0,0]));
@@ -222,6 +230,93 @@ pub fn verify(parts:&[Part],plain:bool,window:usize)->Result<(),String>{
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]
+ #[ignore="Requires private window-station access; never fall back to the user's clipboard"]
+ fn image_formats_round_trip_on_private_window_station(){
+  const FLAG:&str="APPSHELF_TEST_PRIVATE_IMAGE_STATION";
+  if std::env::var_os(FLAG).is_none(){
+   let output=std::process::Command::new(std::env::current_exe().unwrap())
+    .args(["--exact","restore::tests::image_formats_round_trip_on_private_window_station","--ignored","--nocapture","--test-threads=1"])
+    .env(FLAG,"1").output().unwrap();
+   assert!(output.status.success(),"private-station probe failed: {}\n{}",String::from_utf8_lossy(&output.stdout),String::from_utf8_lossy(&output.stderr));
+   println!("{}",String::from_utf8_lossy(&output.stdout));return;
+  }
+  // A subprocess with its own non-interactive window station and desktop.
+  // It cannot see, replace, back up or restore the user's real clipboard.
+  #[link(name="user32")]extern "system"{
+   fn CreateWindowStationW(name:*const u16,flags:u32,access:u32,security:*const std::ffi::c_void)->Hwnd;
+   fn SetProcessWindowStation(station:Hwnd)->i32;
+   fn CreateDesktopW(name:*const u16,device:*const u16,mode:*const std::ffi::c_void,flags:u32,access:u32,security:*const std::ffi::c_void)->Hwnd;
+   fn SetThreadDesktop(desktop:Hwnd)->i32;
+   fn CreateWindowExW(ex:u32,class:*const u16,title:*const u16,style:u32,x:i32,y:i32,w:i32,h:i32,parent:Hwnd,menu:Hwnd,instance:Hwnd,param:*mut std::ffi::c_void)->Hwnd;
+  }
+  fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(Some(0)).collect()}
+  unsafe{
+   let station=CreateWindowStationW(wide(&format!("AppShelfImageProbe{}",std::process::id())).as_ptr(),0,0x000f037f,std::ptr::null());
+   assert!(!station.is_null(),"CreateWindowStation failed: {}",std::io::Error::last_os_error());
+   assert_ne!(SetProcessWindowStation(station),0,"private station required");
+   let desktop=CreateDesktopW(wide("ImageProbe").as_ptr(),std::ptr::null(),std::ptr::null(),0,0x10000000,std::ptr::null());
+   assert!(!desktop.is_null());assert_ne!(SetThreadDesktop(desktop),0);
+   let h=CreateWindowExW(0,wide("STATIC").as_ptr(),wide("SyntheticImageProbe").as_ptr(),0,0,0,10,10,null_mut(),null_mut(),null_mut(),null_mut());
+   assert!(!h.is_null());
+   let png_id=registered("PNG").unwrap();
+   let rgba=[240,17,99,0,13,222,45,128,90,60,240,255,9,8,7,1,111,5,88,254,4,170,40,64];
+   let png=synthetic_png(3,2,&rgba);let dib=super::super::preview::png_dibv5(&png).unwrap();
+   fn publish(h:Hwnd,values:&[(u32,Vec<u8>)]){unsafe{
+    assert_ne!(OpenClipboard(h),0);let _guard=ClipboardGuard;assert_ne!(EmptyClipboard(),0);
+    for (id,data) in values{
+     let mut mem=Memory(GlobalAlloc(0x42,data.len()));assert!(!mem.0.is_null());
+     let p=GlobalLock(mem.0);assert!(!p.is_null());std::ptr::copy_nonoverlapping(data.as_ptr(),p as *mut u8,data.len());GlobalUnlock(mem.0);
+     assert!(!SetClipboardData(*id,mem.0).is_null());mem.0=null_mut();
+    }
+   }}
+   publish(h,&[(png_id,png.clone()),(17,dib)]);
+   assert!(super::super::available(8));assert!(super::super::available(17));
+   let seq=sequence();
+   assert_ne!(OpenClipboard(h),0);
+   let clip={let _guard=ClipboardGuard;super::super::read_snapshot(std::process::id(),seq,true,false).unwrap()};
+   assert_eq!(clip.parts,vec![Part::new("png",png.clone())],"compact capture stores PNG only");
+   // Reproduce the previous writer: PNG alone cannot synthesize standard Windows bitmaps.
+   publish(h,&[(png_id,png.clone())]);
+   assert!(!super::super::available(8));assert!(!super::super::available(17));
+   publish(h,&formats(&clip.parts,false).unwrap());
+   assert!(super::super::available(8),"CF_DIB must be advertised to generic Windows consumers");
+   assert!(super::super::available(17));
+   assert_ne!(OpenClipboard(h),0);let _guard=ClipboardGuard;
+   assert!(super::super::exact_fixture(&read_raw(png_id,1024*1024).unwrap(),&png));
+   let native=read_raw(17,1024*1024).unwrap();
+   assert_eq!(super::super::preview::dib_rgba(&native),Some((3,2,rgba.to_vec())));
+   let legacy=read_raw(8,1024*1024).unwrap();
+   let (w,height,_)=super::super::preview::dib_rgba(&legacy).unwrap();assert_eq!((w,height),(3,2));
+   println!("PASS isolated clipboard: original PNG+DIBV5 -> stored PNG -> old PNG-only lacks DIB -> restored PNG+DIBV5 advertises DIB; PNG bytes/RGBA/dimensions unchanged");
+  }
+ }
+ fn synthetic_png(w:u32,h:u32,rgba:&[u8])->Vec<u8>{
+  let mut out=Vec::new();{
+   let mut e=png::Encoder::new(&mut out,w,h);e.set_color(png::ColorType::Rgba);e.set_depth(png::BitDepth::Eight);
+   let mut writer=e.write_header().unwrap();writer.write_image_data(rgba).unwrap();writer.finish().unwrap();
+  }out
+ }
+ #[test]fn png_restore_adds_dibv5_without_changing_source_or_alpha(){
+  let rgba=vec![240,17,99,0,13,222,45,128,90,60,240,255,9,8,7,1,111,5,88,254,4,170,40,64];
+  let png=synthetic_png(3,2,&rgba);let parts=vec![Part::new("png",png.clone())];
+  let before=super::super::storage::encode(&super::super::storage::Snapshot{source:"synthetic.exe".into(),parts:parts.clone()}).unwrap();
+  let values=formats(&parts,false).unwrap();
+  let png_id=registered("PNG").unwrap();
+  assert_eq!(values.iter().find(|(id,_)|*id==png_id).unwrap().1,png);
+  let dib=&values.iter().find(|(id,_)|*id==17).unwrap().1;
+  assert_eq!(super::super::preview::dib_rgba(dib),Some((3,2,rgba)));
+  assert!(values.iter().position(|(id,_)|*id==png_id)<values.iter().position(|(id,_)|*id==17));
+  assert_eq!(super::super::storage::encode(&super::super::storage::Snapshot{source:"synthetic.exe".into(),parts}).unwrap(),before);
+ }
+ #[test]fn image_fallback_does_not_duplicate_native_formats_or_affect_plain_copy(){
+  let png=synthetic_png(1,1,&[10,20,30,128]);let dib=super::super::preview::png_dibv5(&png).unwrap();
+  let parts=vec![Part::new("png",png),Part::new("dibv5",dib.clone()),Part::new("unicode",vec![65,0])];
+  let rich=formats(&parts,false).unwrap();assert_eq!(rich.iter().filter(|(id,_)|*id==17).count(),1);
+  assert_eq!(rich.iter().find(|(id,_)|*id==17).unwrap().1,dib);
+  let plain=formats(&parts,true).unwrap();assert_eq!(plain.len(),4);assert_eq!(plain.last().unwrap().0,13);
+  assert!(formats(&[Part::new("png",b"invalid".to_vec())],false).is_none());
+ }
  #[test]fn native_input_layout(){assert_eq!(std::mem::size_of::<Input>(),if usize::BITS==64{40}else{28});assert_eq!(std::mem::align_of::<Input>(),std::mem::align_of::<usize>());}
  #[test]fn edit_class_case_insensitive(){
   for name in ["Edit","EDIT","WindowsForms10.Edit.app.0.188b818_r3_ad1","WindowsForms10.EDIT.app.0.123"]{assert!(edit_class(name));}

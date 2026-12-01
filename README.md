@@ -2,7 +2,7 @@
 
 Local clipboard history manager for [AppShelf](https://github.com/mishakov1c/app_shelf) on Windows x64. Rust + Iced (software renderer), SQLite bundled; no .NET/WPF dependency for the plugin itself.
 
-**Development line:** 0.5.2 Rust, replacing the C# implementation. Historical C# source and package remain at [v0.3.0](https://github.com/mishakov1c/app_shelf_clipboard/tree/v0.3.0); the separate Rust experiment remains at [rust-preview-v0.1.1](https://github.com/mishakov1c/app_shelf_clipboard/tree/rust-preview-v0.1.1). Old implementations are not built by the canonical workflow.
+**Development line:** 0.5.3 Rust/Iced, distributed as a GitHub Pre-release. Historical C# source and package remain at [v0.3.0](https://github.com/mishakov1c/app_shelf_clipboard/tree/v0.3.0); the separate Rust experiment remains at [rust-preview-v0.1.1](https://github.com/mishakov1c/app_shelf_clipboard/tree/rust-preview-v0.1.1). Old implementations are not built by the canonical workflow.
 
 ## Install / update
 
@@ -25,6 +25,6 @@ Windows x64 with Rust stable and PowerShell:
 .\Build.ps1
 ```
 
-Produces `artifacts/ClipboardPlugin-0.5.2.asplugin`. The root manifest is the release source. Rust source, synthetic Windows tests and build lockfile are in `rust/`. CI runs module tests, real isolated native clipboard capture (including delayed PNG), privacy and lifecycle, manager/quick access, 5000-entry stress, resource samples and the actual pinned AppShelf release selector. Only accepted main promotion commits can publish, with a verified SHA-256. Real workstation acceptance is still required before stable publication.
+Produces `artifacts/ClipboardPlugin-0.5.3.asplugin`. Normal development is CI-first: only targeted local checks; do not repeatedly build packages for manual installation. The root manifest is the release source. Rust source, synthetic Windows tests and build lockfile are in `rust/`. CI runs the full acceptance suite, native package audit and pinned AppShelf upgrade/reinstall tests. An explicit `release-beta: ClipboardPlugin 0.5.3` commit pushed by the user on `feature/**` or `fix/**` may publish the exact tested package with SHA-256 as a GitHub Pre-release, never stable or latest. Plugin versions remain numeric X.Y.Z; subsequent previews increment the version. No merge with main or agent push is part of this process. Real workstation acceptance remains unverified.
 
 See [roadmap](ROADMAP.md). GPL-3.0-only, see [LICENSE](LICENSE).

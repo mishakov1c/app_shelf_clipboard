@@ -13,13 +13,6 @@ type Hwnd = *mut c_void;
  fn CreateWindowExW(ex:u32,class:*const u16,title:*const u16,style:u32,x:i32,y:i32,w:i32,h:i32,parent:Hwnd,menu:Hwnd,instance:Hwnd,param:*mut c_void)->Hwnd;
  fn DefWindowProcW(h:Hwnd,m:u32,w:usize,l:isize)->isize;
  fn ShowWindow(h:Hwnd,n:i32)->i32;
- fn SetForegroundWindow(h:Hwnd)->i32;
- fn EnumWindows(f:extern "system" fn(Hwnd,isize)->i32,l:isize)->i32;
- fn GetWindowThreadProcessId(h:Hwnd,p:*mut u32)->u32;
- fn IsWindowVisible(h:Hwnd)->i32;
- fn IsIconic(h:Hwnd)->i32;
- fn GetWindowTextW(h:Hwnd,text:*mut u16,count:i32)->i32;
- fn ShowWindowAsync(h:Hwnd,n:i32)->i32;
  fn RegisterHotKey(h:Hwnd,id:i32,modifiers:u32,key:u32)->i32;
  fn UnregisterHotKey(h:Hwnd,id:i32)->i32;
  fn AddClipboardFormatListener(h:Hwnd)->i32;
@@ -131,25 +124,6 @@ impl Session {
  }
 }
 enum Action{None,Shutdown,History,Settings,Quick,Widgets,Hotkey,Restore,VerifyRestore,Paste,Record,Privacy,Stop,Count,Inspect,Verify,VerifyFormats,VerifyGeneral,Seed,Status}
-struct WindowSearch<'a>{pid:u32,hwnd:Hwnd,prefix:&'a str}
-extern "system" fn find_window(h:Hwnd,l:isize)->i32{unsafe{
- let search=&mut *(l as *mut WindowSearch<'_>);let mut pid=0;GetWindowThreadProcessId(h,&mut pid);
- if pid!=search.pid{return 1;}
- let mut title=[0u16;512];let n=GetWindowTextW(h,title.as_mut_ptr(),title.len() as i32);
- if n>0&&String::from_utf16_lossy(&title[..n as usize]).starts_with(search.prefix){search.hwnd=h;0}else{1}
-}}
-fn restore(pid:u32,prefix:&str)->Result<(),String>{unsafe{
- let until=Instant::now()+Duration::from_millis(1800);
- loop{
-  let mut s=WindowSearch{pid,hwnd:null_mut(),prefix};EnumWindows(find_window,&mut s as *mut _ as isize);
-  if !s.hwnd.is_null(){
-   if IsIconic(s.hwnd)==0&&IsWindowVisible(s.hwnd)!=0{SetForegroundWindow(s.hwnd);return Ok(());}
-   ShowWindowAsync(s.hwnd,9);
-  }
-  if Instant::now()>=until{return Err("UI restore timeout".into());}
-  thread::sleep(Duration::from_millis(25));
- }
-}}
 type UiRequest=(u32,u32,Option<Vec<String>>);
 struct UiContext<'a>{dispatcher:usize,tx:&'a mpsc::Sender<UiRequest>,hotkey:u32,history_hotkey:u32,settings_enabled:bool,target:Option<storage::restore::PasteTarget>,recording:bool}
 fn apply_hotkey(dispatcher:Hwnd,path:&Path,key:u32,hotkey:&mut u32,hotkey_id:&mut i32,other:u32,history:bool)->(bool,i32){unsafe{
@@ -170,10 +144,14 @@ impl UiChild{
  }
  fn show(&mut self,path:&Path,en:bool,mode:u8,ctx:UiContext<'_>)->Result<u32,String>{
   let prefix=match mode{1=>localized(en,"ClipboardPlugin — Настройки","ClipboardPlugin — Settings"),2=>localized(en,"Буфер обмена — Быстрый доступ","Clipboard — Quick access"),_=>localized(en,"AppShelf — Буфер обмена","AppShelf — Clipboard")};
-  let pid=self.pid()?;if pid!=0{restore(pid,prefix)?;return Ok(pid);}
+  let origin=storage::window_focus::foreground();
+  let pid=self.pid()?;if pid!=0{
+   storage::window_focus::grant(pid);
+   storage::window_focus::activate(pid,prefix,origin,mode==1)?;return Ok(pid);
+  }
   let exe=std::env::current_exe().map_err(|_|"host exe")?.with_file_name("clipboard_integrated_ui.exe");
   let mut cmd=Command::new(exe);
-  cmd.env("APPSHELF_ICED_LAB_DB",path).env_remove("APPSHELF_LAB_PASTE_TARGET").env_remove("APPSHELF_LAB_HOTKEY_UI").env_remove("APPSHELF_HISTORY_HOTKEY")
+  cmd.env("APPSHELF_ICED_LAB_DB",path).env("APPSHELF_UI_HOST_PID",std::process::id().to_string()).env_remove("APPSHELF_LAB_PASTE_TARGET").env_remove("APPSHELF_LAB_HOTKEY_UI").env_remove("APPSHELF_HISTORY_HOTKEY")
    .arg(if en{"--en"}else{"--ru"}).arg(match mode{1=>"--settings",2=>"--quick",_=>"--history"})
    .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).creation_flags(0x08000000);
   if mode==2{if let Some(t)=ctx.target{cmd.env("APPSHELF_LAB_PASTE_TARGET",serde_json::to_string(&t).map_err(|_|"Target encoding")?);}}
@@ -193,7 +171,9 @@ impl UiChild{
     if unsafe{PostMessageW(dispatcher as Hwnd,UI_HOTKEY,0,0)}==0{break;}
    }});
   }
-  self.0=Some(child);Ok(pid)
+  self.0=Some(child);
+  storage::window_focus::grant(pid);
+  storage::window_focus::activate(pid,prefix,origin,mode==1)?;Ok(pid)
  }
  fn diagnostics_reply(&mut self,d:&storage::diagnostics::Diagnostics,recording:bool,fault:bool){
   if let Some(input)=self.0.as_mut().and_then(|c|c.stdin.as_mut()){
@@ -317,12 +297,12 @@ fn main(){
      if let Some(s)=&mut store{
       // Retry a fresh, independently privacy-checked snapshot when delayed
       // rendering or another writer changes the sequence. Never reuse parts.
-      match storage::diagnostics::retry_capture(&mut diagnostics,||{
+      match storage::diagnostics::retry_capture(&mut diagnostics,|last|{
        let seq=storage::clipboard_sequence();
        let pid=if storage::CANDIDATE{storage::owner_pid()}else{owner.unwrap_or(0)};
        last_sequence=seq;
-       storage::capture(dispatcher,pid,seq,s,general,&policy)
-      },||thread::sleep(Duration::from_millis(20))){
+       storage::capture(dispatcher,pid,seq,s,general,&policy,last)
+      },||thread::sleep(Duration::from_millis(50))){
        Ok(outcome)=>diagnostics.add(outcome),
        Err(_)=>{diagnostics.add(storage::diagnostics::Outcome::StorageError);RemoveClipboardFormatListener(dispatcher);recording=false;capture_error=true;}
       }

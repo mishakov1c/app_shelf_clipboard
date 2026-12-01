@@ -4,6 +4,7 @@ use iced::widget::{button as button_widget,column,container,image,row,scrollable
 use std::{io::{Read,Write},path::{Path,PathBuf},time::Duration,sync::{mpsc,Mutex,OnceLock}};
 type DiagnosticReply=(storage::diagnostics::Diagnostics,bool,bool);
 static HOTKEY_RX:OnceLock<Mutex<mpsc::Receiver<(u32,u32,Option<DiagnosticReply>)>>>=OnceLock::new();
+thread_local!{static VIEWER_SELECTION:std::cell::RefCell<Option<([u8;32],String)>>=const{std::cell::RefCell::new(None)};}
 const HOTKEYS:[u32;5]=[0,0x56,0x42,0x4a,0x48];
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Preferences{dark:bool,preview:bool,width:f32,height:f32,#[serde(default="split_default")]split:f32}
 fn split_default()->f32{0.40}
@@ -99,11 +100,19 @@ fn input_style(t:&Theme,status:text_input::Status)->text_input::Style{
  let mut s=text_input::default(t,status);s.background=Background::Color(color(20,29,44));s.border.radius=9.0.into();s
 }
 fn pick_style(t:&Theme,status:iced::widget::pick_list::Status)->iced::widget::pick_list::Style{
- let mut s=iced::widget::pick_list::default(t,status);s.background=Background::Color(color(36,49,69));s.border.radius=9.0.into();s
+ let mut s=iced::widget::pick_list::default(t,status);s.background=Background::Color(color(36,49,69));s.border=Border{radius:9.0.into(),width:1.0,color:color(56,73,99)};s.text_color=color(225,234,249);s.placeholder_color=color(119,134,155);s.handle_color=color(130,177,250);s
+}
+fn pick_menu_style(_: &Theme)->iced::widget::overlay::menu::Style{
+ iced::widget::overlay::menu::Style{
+  background:Background::Color(color(23,32,48)),
+  border:Border{radius:9.0.into(),width:1.0,color:color(56,73,99)},
+  text_color:color(225,234,249),selected_text_color:color(225,234,249),
+  selected_background:Background::Color(color(42,65,102))
+ }
 }
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
-struct App{menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:bool,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
+struct App{menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
 #[derive(Debug,Clone)]enum Message{PollSettingsReply,Menu(bool),HistoryHotkey(u32),HistoryShortcut(u32),OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
 impl App{
@@ -118,19 +127,21 @@ impl App{
  fn with_mode(path:PathBuf,en:bool,settings:bool,quick:bool,viewer:bool)->Self{
   let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
   let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
-  let mut a=Self{menu:None,history_hotkey:std::env::var("APPSHELF_HISTORY_HOTKEY").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),manager_link:!viewer&&!settings&&!quick&&std::env::var_os("APPSHELF_UI_MANAGER").is_some(),manager_pending:false,quick_offset:0.0,quick_height:(prefs.height-160.0).max(60.0),viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
-  a.check_revision();if !viewer{a.reload();}a
+  let mut a=Self{menu:None,history_hotkey:std::env::var("APPSHELF_HISTORY_HOTKEY").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),manager_link:!viewer&&!settings&&!quick&&std::env::var_os("APPSHELF_UI_MANAGER").is_some(),manager_pending:Default::default(),quick_offset:0.0,quick_height:(prefs.height-160.0).max(60.0),viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
+  if !settings{a.check_revision();if !viewer{a.reload();}}a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
  fn title(&self)->String{if self.viewer{self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer").into()}else if self.settings{self.t("ClipboardPlugin — Настройки","ClipboardPlugin — Settings").into()}else if self.quick{self.t("Буфер обмена — Быстрый доступ","Clipboard — Quick access").into()}else{format!("{} ({})",self.t("AppShelf — Буфер обмена","AppShelf — Clipboard"),self.rows.len())}}
  fn pages(&self)->usize{self.rows.len().div_ceil(PAGE).max(1)}
  fn range(&self)->std::ops::Range<usize>{let from=(self.page*PAGE).min(self.rows.len());from..(from+PAGE).min(self.rows.len())}
  fn check_revision(&mut self)->bool{
+  if self.settings{return false;}
   if self.watch.is_none(){match Store::readonly(&self.path){Ok(Some(s))=>{self.watch=Some(s);self.revision=-1;},_=>return false}}
   if let Some(s)=&self.watch{if let Ok(r)=s.revision(){if r!=self.revision{self.revision=r;return true;}}}
   false
  }
  fn refresh_preserving(&mut self){
+  if self.settings{return;}
   let key=self.selected_key();let chosen=self.chosen.clone();self.reload();
   if let Some(index)=key.and_then(|k|self.rows.iter().position(|r|r.key==k)){self.page=index/PAGE;self.load_page();self.select(Some(self.rows[index].id));if let Some(f)=chosen.filter(|f|self.formats.contains(f)){self.choose(f);}}
  }
@@ -181,11 +192,25 @@ impl App{
    Ok(())=>self.privacy_pending=true,Err(_)=>self.error=self.t("Связь с хостом потеряна","Host connection lost").into()
   }
  }
- fn manager_request(&mut self,key:u32){if !self.manager_link||self.manager_pending{return;}let mut out=std::io::stdout().lock();match out.write_all(&key.to_le_bytes()).and_then(|_|out.flush()){Ok(())=>self.manager_pending=true,Err(_)=>{self.manager_link=false;self.error=self.t("Связь с хостом потеряна","Host connection lost").into();}}}
+ fn manager_send(&mut self,key:u32){
+  if key==0x106{storage::window_focus::grant_host();}
+  let mut out=std::io::stdout().lock();
+  if out.write_all(&key.to_le_bytes()).and_then(|_|out.flush()).is_err(){
+   self.manager_link=false;self.manager_pending.clear();self.error=self.t("Связь с хостом потеряна","Host connection lost").into();
+  }
+ }
+ fn manager_request(&mut self,key:u32){
+  if !self.manager_link{if key==0x106{self.error=self.t("Связь с хостом потеряна","Host connection lost").into();}return;}
+  if let Some(key)=self.manager_pending.request(key){self.manager_send(key);}
+ }
  fn read_hotkey_reply(&mut self){
   if let Some((tag,key,diagnostic))=HOTKEY_RX.get().and_then(|r|r.lock().ok()?.try_recv().ok()){
-   if tag==7{self.manager_pending=false;self.recording=key&1!=0;self.record_fault=key&2!=0;}
-   else if tag==8{self.manager_pending=false;if key==0{self.error=self.t("Не удалось открыть настройки","Cannot open settings").into();}}
+   if let Some(next)=self.apply_host_reply(tag,key,diagnostic){self.manager_send(next);}
+  }
+ }
+ fn apply_host_reply(&mut self,tag:u32,key:u32,diagnostic:Option<DiagnosticReply>)->Option<u32>{
+    if tag==7{self.recording=key&1!=0;self.record_fault=key&2!=0;}
+    else if tag==8{if key==0{self.error=self.t("Не удалось открыть настройки","Cannot open settings").into();}}
    else if tag==6{self.record_pending=false;if let Some((d,on,fault))=diagnostic{self.diagnostics=Some(d);self.recording=on;self.record_fault=fault;}}
    else if tag==9||tag==10{
     self.hotkey_pending=false;self.history_hotkey=Some(key);
@@ -203,9 +228,10 @@ impl App{
      if let Ok(p)=storage::privacy::Policy::load(&self.path){self.exclusions=p.exclusions.join("; ");}
      self.notice=self.t("Исключения сохранены","Exclusions saved").into();
     }else{self.error=self.t("Не удалось сохранить исключения","Cannot save exclusions").into();}
-   }
+    }
+  // Complete manager replies outside the settings/privacy branch.
+  if matches!(tag,7|8){self.manager_pending.complete(tag)}else{None}
   }
- }
  fn copy(&mut self,plain:bool){
   self.notice.clear();
   if let Some(key)=self.selected_key(){
@@ -222,6 +248,7 @@ impl App{
   }
  }
  fn reload(&mut self){
+  if self.settings{return;}
   self.error.clear();self.page=0;self.rows.clear();self.selected=None;self.detail=None;self.preview=None;self.thumbs.clear();
   match Store::readonly(&self.path){
    Ok(Some(s))=>match s.rows(&self.query,self.filter){Ok(rows)=>self.rows=rows,Err(e)=>self.error=e},
@@ -233,6 +260,12 @@ impl App{
  fn load_page(&mut self){
   self.thumbs.clear();
   if let Ok(Some(s))=Store::readonly(&self.path){
+   for i in self.range(){
+    match s.list_format_names(&self.rows[i].key){
+     Ok(names)=>self.rows[i].format_names=names,
+     Err(_)=>{self.rows[i].format_names.clear();self.error=self.t("Не удалось получить форматы клипа","Could not read clip formats").into();}
+    }
+   }
    for i in self.range(){let r=&self.rows[i];if (self.quick||self.show_preview)&&!self.settings&&r.formats&8!=0{if let Ok(d)=s.detail_key(&r.key){if let Some(rgba)=d.rgba{self.thumbs.insert(r.id,image::Handle::from_rgba(storage::THUMB_WIDTH,storage::THUMB_HEIGHT,rgba));}}}}
   }
   self.select(self.rows.get(self.page*PAGE).map(|r|r.id));
@@ -243,7 +276,7 @@ impl App{
   if self.quick&&!self.rows.iter().any(|r|Some(r.id)==id&&r.formats&8!=0){return;}
   if let Some(key)=self.selected_key(){
    match Store::readonly(&self.path).and_then(|s|s.ok_or("no database".into())).and_then(|s|s.part_names(&key)){
-    Ok(names)=>{self.formats=names;let order:&[&str]=if self.quick{&["png","dibv5","dib"]}else{&["unicode","files","png","dibv5","dib","html","rtf"]};let preferred=order.iter().find(|p|self.formats.iter().any(|f|f==**p)).map(|p|p.to_string());if let Some(p)=preferred{self.choose(p);}},
+    Ok(mut names)=>{storage::format_labels::sort(&mut names);self.formats=names;let order:&[&str]=if self.quick{&["png","dibv5","dib"]}else{&storage::format_labels::ORDER};let preferred=order.iter().find(|p|self.formats.iter().any(|f|f==**p)).map(|p|p.to_string());if let Some(p)=preferred{self.choose(p);}},
     Err(e)=>self.error=e
    }
   }
@@ -259,6 +292,7 @@ impl App{
   }
  }
  fn close_viewer_child(&mut self){
+  VIEWER_SELECTION.with(|v|*v.borrow_mut()=None);
   if let Some(mut child)=self.viewer_child.take(){
    drop(child.stdin.take());
    let until=std::time::Instant::now()+Duration::from_millis(200);
@@ -269,18 +303,35 @@ impl App{
  fn open_viewer(&mut self){
   if self.viewer||self.quick||self.settings||self.preview.is_none(){return;}
   let Some(key)=self.selected_key()else{return;};let Some(format)=self.chosen.clone()else{return;};
+  let viewer_matches=self.viewer_child.as_ref().is_some_and(|c|{
+   // The spawned viewer's key/format are tracked separately from the current selection.
+   VIEWER_SELECTION.with(|v|v.borrow().as_ref()==Some(&(key,format.clone())))&&c.id()!=0
+  });
+  if let Some(child)=self.viewer_child.as_mut(){
+   if viewer_matches&&matches!(child.try_wait(),Ok(None)){
+    let pid=child.id();let prefix=self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer");
+    if let Err(e)=storage::window_focus::activate(pid,prefix,storage::window_focus::foreground(),true){self.error=e;}
+    return;
+   }
+  }
   self.close_viewer_child();
   let result=(||->Result<std::process::Child,String>{
    use std::os::windows::process::CommandExt;
    let exe=std::env::current_exe().map_err(|_|"Viewer executable")?;
    let mut cmd=std::process::Command::new(exe);
    cmd.arg("--viewer").arg(if self.en{"--en"}else{"--ru"}).env("APPSHELF_ICED_LAB_DB",&self.path)
-    .env("APPSHELF_VIEWER_KEY",serde_json::to_string(&key).map_err(|_|"Viewer key")?).env("APPSHELF_VIEWER_FORMAT",format)
+    .env("APPSHELF_VIEWER_KEY",serde_json::to_string(&key).map_err(|_|"Viewer key")?).env("APPSHELF_VIEWER_FORMAT",&format)
     .env_remove("APPSHELF_LAB_HOTKEY_UI").env_remove("APPSHELF_HISTORY_HOTKEY").env_remove("APPSHELF_LAB_PASTE_TARGET").env_remove("APPSHELF_UI_MANAGER")
     .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::inherit()).creation_flags(0x08000000);
-   cmd.spawn().map_err(|_|"Cannot start image viewer".into())
+   let origin=storage::window_focus::foreground();
+   let child=cmd.spawn().map_err(|_|"Cannot start image viewer".to_owned())?;
+   storage::window_focus::grant(child.id());
+   let prefix=self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer");
+   // Keep the child even if Windows refuses foreground activation, so repeated clicks reuse it.
+   if let Err(e)=storage::window_focus::activate(child.id(),prefix,origin,true){self.error=e;}
+   Ok(child)
   })();
-  match result{Ok(child)=>self.viewer_child=Some(child),Err(e)=>self.error=e}
+  match result{Ok(child)=>{self.viewer_child=Some(child);VIEWER_SELECTION.with(|v|*v.borrow_mut()=Some((key,format)));},Err(e)=>self.error=e}
  }
  fn fit_scale(&self,w:u32,h:u32)->f32{
   ((self.prefs.width-32.0).max(1.0)/w as f32).min((self.prefs.height-100.0).max(1.0)/h as f32).min(1.0)
@@ -342,7 +393,7 @@ impl App{
    Message::FocusExclusions=>{if self.settings&&self.hotkey.is_some(){return iced::widget::text_input::focus(exclusions_id());}},
    Message::Copy(plain)=>{self.menu=None;self.context=None;self.copy(plain)},Message::Export=>{self.menu=None;self.context=None;self.export()},Message::Hotkey(key)=>self.set_hotkey(key,false),
    Message::Paste(plain)=>{if self.quick&&self.paste(plain){self.persist();return iced::window::get_latest().and_then(iced::window::close);}},
-   Message::Close=>{self.close_viewer_child();self.persist();return iced::window::get_latest().and_then(iced::window::close);},
+   Message::Close=>{self.close_viewer_child();self.persist();storage::window_focus::return_to_origin();return iced::window::get_latest().and_then(iced::window::close);},
   }
   Task::none()
  }
@@ -351,6 +402,18 @@ impl App{
   match Store::modify(&self.path,&key,action,value){
    Ok(())=>{self.reload();if let Some(index)=previous.and_then(|k|self.rows.iter().position(|r|r.key==k)){self.page=index/PAGE;self.load_page();self.select(Some(self.rows[index].id));}},
    Err(e)=>self.error=e
+  }
+ }
+ fn marker_label(&self,state:storage::diagnostics::MarkerState)->&'static str{
+  use storage::diagnostics::MarkerState::*;
+  match state{
+   NotChecked=>self.t("не проверялся","not checked"),
+   Absent=>self.t("отсутствует","absent"),
+   Deny=>self.t("явный запрет (0)","explicit deny (0)"),
+   Allow=>self.t("разрешение (1)","allow (1)"),
+   InvalidValue=>self.t("некорректное значение","invalid value"),
+   InvalidSize=>self.t("неверный размер","invalid size"),
+   ReadError=>self.t("ошибка чтения","read error")
   }
  }
  fn outcome_label(&self,o:storage::diagnostics::Outcome)->&'static str{
@@ -378,25 +441,24 @@ impl App{
     scrollable(area).direction(scrollable::Direction::Both{vertical:scrollable::Scrollbar::new(),horizontal:scrollable::Scrollbar::new()}).id(scrollable::Id::new("image-pan")).on_scroll(Message::Viewport).width(Length::Fill).height(Length::Fill).into()
    }else{iced::widget::mouse_area(image(handle.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Contain)).on_scroll(wheel).into()}
   }else{container(text(self.t("Изображение недоступно","Image unavailable"))).width(Length::Fill).height(Length::Fill).into()};
-  let meta=dimensions.map(|(w,h)|format!("{} · {} × {}",self.chosen.as_deref().unwrap_or("").to_uppercase(),w,h)).unwrap_or_default();
+  let meta=dimensions.map(|(w,h)|format!("{} · {} × {}",storage::format_labels::name(self.chosen.as_deref().unwrap_or(""),self.en),w,h)).unwrap_or_default();
   let mut body=column![header,container(content).width(Length::Fill).height(Length::Fill).style(panel_style),row![text(meta).size(12).width(Length::Fill),text(self.t("Колесо — масштаб · перетаскивание — перемещение · Esc — закрыть","Wheel zoom · drag to pan · Esc close")).size(11)]].spacing(8);
   if !self.notice.is_empty(){body=body.push(text(&self.notice).size(12));}if !self.error.is_empty(){body=body.push(text(&self.error).size(12));}
   container(body).padding(12).width(Length::Fill).height(Length::Fill).into()
  }
  fn view(&self)->Element<'_,Message>{
   if self.viewer{return self.viewer_view();}
-  let refresh=button(self.t("Обновить","Refresh")).on_press(Message::Refresh);
   if self.settings{
    let names=[self.t("Отключено","Disabled"),"Ctrl+Shift+V","Ctrl+Shift+B","Ctrl+Shift+J","Ctrl+Shift+H"];
-   let mut body=column![row![text(self.t("Настройки буфера обмена","Clipboard settings")).size(24).width(Length::Fill)],text(if storage::CANDIDATE{self.t("История хранится локально без шифрования. Не копируйте секреты при включённой записи.","History is stored locally without encryption. Do not copy secrets while recording.")}else{self.t("Экспериментальный режим. Только тестовые данные.","Experiment. Synthetic data only.")}).size(17),text(format!("{}: {}",self.t("Записей","Entries"),self.rows.len())),refresh,text(self.t("Горячая клавиша быстрого доступа","Quick access shortcut"))].spacing(16);
+   let mut body=column![row![text(self.t("Настройки буфера обмена","Clipboard settings")).size(24).width(Length::Fill)],text(if storage::CANDIDATE{self.t("История хранится локально без шифрования. Не копируйте секреты при включённой записи.","History is stored locally without encryption. Do not copy secrets while recording.")}else{self.t("Экспериментальный режим. Только тестовые данные.","Experiment. Synthetic data only.")}).size(17),text(self.t("Горячая клавиша быстрого доступа","Quick access shortcut"))].spacing(16);
    if let Some(key)=self.hotkey{
     let current=names[HOTKEYS.iter().position(|k|*k==key).unwrap_or(0)];
-    if self.hotkey_pending{body=body.push(text(self.t("Применение…","Applying…")));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::Hotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])).style(pick_style));}
+    if self.hotkey_pending{body=body.push(text(self.t("Применение…","Applying…")));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::Hotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])).style(pick_style).menu_style(pick_menu_style));}
    }else{body=body.push(text(self.t("Настройка недоступна вне тестового стенда","Unavailable outside the test harness")));}
    if let Some(key)=self.history_hotkey{
     body=body.push(text(self.t("Горячая клавиша истории","Clipboard history shortcut")));
     let current=names[HOTKEYS.iter().position(|k|*k==key).unwrap_or(0)];
-    if self.hotkey_pending{body=body.push(text(current));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::HistoryHotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])).style(pick_style));}
+    if self.hotkey_pending{body=body.push(text(current));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::HistoryHotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])).style(pick_style).menu_style(pick_menu_style));}
    }
    if self.hotkey.is_some(){
     body=body.push(text(if self.record_fault{self.t("Запись остановлена из-за ошибки","Recording stopped on error")}else if self.recording{self.t("Запись включена","Recording on")}else{self.t("Запись выключена","Recording off")}));
@@ -411,7 +473,8 @@ impl App{
     body=body.push(text(self.t("Парольные менеджеры и приватные форматы исключаются автоматически.","Password managers and privacy-marked formats are excluded automatically.")).size(12));
    }
    if self.hotkey.is_some(){
-    body=body.push(text(self.t("Диагностика записи","Capture diagnostics")).size(20));
+     body=body.push(text(self.t("Диагностика записи","Capture diagnostics")).size(20));
+     body=body.push(text(format!("{}: {}",self.t("Сборка","Build"),storage::TEST_BUILD_ID)).size(12));
     body=body.push(text(self.t("Только счётчики текущего сеанса и причины. Содержимое буфера не сохраняется в диагностике.","Session counters and reasons only. Diagnostics do not store clipboard contents.")).size(12));
     let enabled=!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending;
     body=body.push(row![button(self.t("Обновить диагностику","Refresh diagnostics")).on_press_maybe(enabled.then_some(Message::Diagnostics(false))),button(self.t("Сбросить счётчики","Reset counters")).on_press_maybe(enabled.then_some(Message::Diagnostics(true)))].spacing(8));
@@ -421,7 +484,18 @@ impl App{
      body=body.push(text(format!("{}: {}",self.t("Повторы после изменения буфера","Retries after clipboard change"),d.changed_retries)).size(13));
      body=body.push(text(format!("{}: {}",self.t("Успешно восстановлено после изменения","Recovered after clipboard change"),d.recovered_after_change)).size(13));
      body=body.push(text(self.t("Последние события (сначала новые)","Recent events (newest first)")).size(15));
-     for e in d.recent.iter().rev(){let detail=e.detail.as_ref().map(|v|format!(" ({v})")).unwrap_or_default();body=body.push(text(format!("{} {} — {}{}",(storage::storage::now_ms().saturating_sub(e.at)/1000).max(0),self.t("сек. назад","sec ago"),self.outcome_label(e.outcome),detail)).size(12));}
+      for e in d.recent.iter().rev(){
+       let detail=e.detail.as_ref().map(|v|format!(" ({v})")).unwrap_or_default();body=body.push(text(format!("{} {} — {}{}",(storage::storage::now_ms().saturating_sub(e.at)/1000).max(0),self.t("сек. назад","sec ago"),self.outcome_label(e.outcome),detail)).size(12));
+       if let Some(states)=e.markers{
+        for (name,state) in storage::diagnostics::MARKER_NAMES.into_iter().zip(states){
+         body=body.push(text(format!("  {name}: {}",self.marker_label(state))).size(12));
+        }
+       }
+       if e.omitted!=0{
+        let formats=[(1,"Unicode"),(2,"HTML"),(4,"RTF"),(8,"PNG/DIB"),(16,"files")].into_iter().filter_map(|(mask,name)|(e.omitted&mask!=0).then_some(name)).collect::<Vec<_>>().join(", ");
+        body=body.push(text(format!("  {}: {formats}",self.t("Пропущены временно недоступные форматы","Temporarily unavailable formats omitted"))).size(12));
+       }
+      }
     }
    }
    body=body.push(text(self.t("Ctrl+1–5 — быстрый доступ; Ctrl+F1–F5 — история","Ctrl+1–5 — quick shortcut; Ctrl+F1–F5 — history shortcut")).size(12)).push(text(&self.notice)).push(text(&self.error));
@@ -430,7 +504,7 @@ impl App{
   if self.quick{
    let mut items=Column::new().spacing(5);
    for r in &self.rows{
-    let label=column![text(if r.title=="Image"&&r.kind=="image"{self.kind("image")}else{r.title.as_str()}).size(15),text(&r.source).size(11)].spacing(3);
+     let label=column![text(if r.title=="Image"&&r.kind=="image"{self.kind("image")}else{r.title.as_str()}).size(15),text(format!("{} · {}",storage::format_labels::badges(&r.format_names,self.en),r.source)).size(10).wrapping(iced::widget::text::Wrapping::None)].spacing(3);
     let entry:Element<'_,Message>=if let Some(handle)=self.thumbs.get(&r.id){row![image(handle.clone()).width(48).height(36),label].spacing(8).align_y(iced::Alignment::Center).into()}else{label.into()};
     items=items.push(button(entry).width(Length::Fill).height(54).on_press(Message::QuickClick(r.id)).style(if self.selected==Some(r.id){selected_button}else{normal_button}));
    }
@@ -455,13 +529,16 @@ impl App{
    icon_button(Icon::Panel,if self.show_preview{self.t("Скрыть просмотр","Hide preview")}else{self.t("Показать просмотр","Show preview")},Message::TogglePreview)].spacing(8).align_y(iced::Alignment::Center);
   if self.manager_link{header=header.push(icon_button(Icon::Settings,self.t("Настройки","Settings"),Message::OpenSettings));}
   header=header.push(history_menu);
-  let names=[self.t("Всё","All"),self.t("Текст","Text"),self.t("Изображения","Images"),self.t("Файлы","Files"),self.t("Избранное","Favorites"),self.t("Закреплённые","Pinned"),self.t("Ссылки","Links"),"HTML","RTF"];
-  let filters=iced::widget::pick_list(names.to_vec(),Some(names[self.filter]),move |label|Message::Filter(names.iter().position(|s|*s==label).unwrap_or(0))).style(pick_style);
+   let names=[self.t("Всё","All"),self.t("Текст (TXT)","Text (TXT)"),self.t("Изображения","Images"),self.t("Файлы","Files"),self.t("Избранное","Favorites"),self.t("Закреплённые","Pinned"),self.t("Ссылки","Links"),"HTML","RTF"];
+  let filters=iced::widget::pick_list(names.to_vec(),Some(names[self.filter]),move |label|Message::Filter(names.iter().position(|s|*s==label).unwrap_or(0))).style(pick_style).menu_style(pick_menu_style);
   let mut rows=Column::new().spacing(4);
   for i in self.range(){let r=&self.rows[i];
    let thumb:Element<'_,Message>=if let Some(handle)=self.thumbs.get(&r.id){image(handle.clone()).width(52).height(40).into()}else{container(text(self.kind(&r.kind)).size(11)).width(52).height(40).center_x(52).center_y(40).into()};
    let name=if r.title=="Image"&&r.kind=="image"{self.kind("image")}else{r.title.as_str()};
-   let mut meta=row![text(format!("{} · {}",self.kind(&r.kind),local_stamp(r.captured))).size(11)].spacing(4).align_y(iced::Alignment::Center);
+    let tags=storage::format_labels::badges(&r.format_names,self.en);
+    let tags=if tags.is_empty(){self.t("Форматы недоступны","Formats unavailable").to_owned()}else{tags};
+    let format_meta=tooltip(text(format!("{tags} · {}",local_stamp(r.captured))).size(10).wrapping(iced::widget::text::Wrapping::None),text(tags).size(12),tooltip::Position::Bottom);
+    let mut meta=row![format_meta].spacing(4).align_y(iced::Alignment::Center);
    if r.pinned{meta=meta.push(icon(Icon::Pin,ICON_BLUE,12.));}if r.favorite{meta=meta.push(icon(Icon::Star,ICON_GOLD,12.));}
    let label=column![text(name).size(14),meta].spacing(3);
    let entry=button(row![thumb,label].spacing(8).align_y(iced::Alignment::Center)).width(Length::Fill).height(54).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){selected_button}else{normal_button});
@@ -496,10 +573,14 @@ impl App{
    }
    preview=preview.push(text(format!("{} · {} · {} {}",local_stamp(r.captured),r.source,r.bytes,self.t("байт","bytes"))).size(11));
   }else{preview=preview.push(text(self.t("Предпросмотр","Preview")).size(17));}
-  if self.formats.len()>1{preview=preview.push(iced::widget::pick_list(self.formats.clone(),self.chosen.clone(),Message::Format).style(pick_style));}
+   if self.formats.len()>1{
+    let choices=self.formats.iter().map(|id|storage::format_labels::Choice{id:id.clone(),en:self.en}).collect::<Vec<_>>();
+    let chosen=self.chosen.as_ref().map(|id|storage::format_labels::Choice{id:id.clone(),en:self.en});
+    preview=preview.push(iced::widget::pick_list(choices,chosen,|choice:storage::format_labels::Choice|Message::Format(choice.id)).style(pick_style).menu_style(pick_menu_style));
+   }else if let Some(id)=self.chosen.as_deref(){preview=preview.push(text(storage::format_labels::name(id,self.en)).size(12));}
   if let Some(handle)=&self.preview{
    preview=preview.push(iced::widget::mouse_area(container(image(handle.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Contain)).width(Length::Fill).height(Length::Fill)).on_press(Message::ImageClick));
-   if let Some((w,h))=self.detail.as_ref().and_then(|d|d.image_size){preview=preview.push(text(format!("{} · {} × {}",self.chosen.as_deref().unwrap_or("").to_uppercase(),w,h)).size(11));}
+    if let Some((w,h))=self.detail.as_ref().and_then(|d|d.image_size){preview=preview.push(text(format!("{} · {} × {}",storage::format_labels::name(self.chosen.as_deref().unwrap_or(""),self.en),w,h)).size(11));}
   }else if let Some(d)=&self.detail{
    preview=preview.push(scrollable(text(if d.body.is_empty(){self.t("Предпросмотр недоступен","Preview unavailable")}else{&d.body}).size(15)).height(Length::Fill));
   }else{preview=preview.push(text(self.t("Нет записей","No entries")));}
@@ -567,11 +648,12 @@ fn main()->iced::Result{
  }else{std::thread::spawn(||{let mut input=std::io::stdin().lock();let mut b=[0u8;1];let _=input.read(&mut b);std::process::exit(0);});}
  let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let viewer=std::env::args().any(|s|s=="--viewer");let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
  iced::application(App::title,App::update,App::view).theme(App::theme)
-  .window(iced::window::Settings{size:iced::Size::new(prefs.width,prefs.height),icon:clipboard_icon(),..Default::default()})
+  .window(iced::window::Settings{size:iced::Size::new(prefs.width,prefs.height),icon:clipboard_icon(),exit_on_close_request:false,..Default::default()})
   .subscription(|a|iced::Subscription::batch([
    iced::time::every(Duration::from_secs(2)).map(|_|Message::Tick),
-   if a.settings&&(a.hotkey_pending||a.record_pending||a.privacy_pending){iced::time::every(Duration::from_millis(50)).map(|_|Message::PollSettingsReply)}else{iced::Subscription::none()},
+   if (a.settings&&(a.hotkey_pending||a.record_pending||a.privacy_pending))||a.manager_pending.pending(){iced::time::every(Duration::from_millis(50)).map(|_|Message::PollSettingsReply)}else{iced::Subscription::none()},
    iced::window::resize_events().map(|(_,s)|Message::Resized(s)),
+   iced::window::close_requests().map(|_|Message::Close),
    if a.viewer{iced::event::listen_with(|event,_,_|match event{iced::Event::Mouse(iced::mouse::Event::CursorMoved{position})=>Some(Message::Cursor(position)),iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))=>Some(Message::PanEnd),_=>None})}else{iced::Subscription::none()},
    iced::event::listen_with(|event,status,_|{
     use iced::keyboard::{Key,key::Named,Event};
@@ -605,11 +687,30 @@ fn main()->iced::Result{
 #[cfg(test)]mod tests{
  use super::*;
  use storage::storage::{Store as Db,Snapshot,Part,Limits,now_ms};
+ #[test]fn all_dropdowns_use_explicit_dark_menu_and_readable_text(){
+  for theme in [app_theme(),Theme::Light,Theme::Dark]{
+   let menu=pick_menu_style(&theme);
+   assert_eq!(menu.background,Background::Color(color(23,32,48)));
+   assert_eq!(menu.text_color,color(225,234,249));
+   assert_eq!(menu.selected_background,Background::Color(color(42,65,102)));
+   assert_eq!(menu.selected_text_color,menu.text_color);
+   for status in [iced::widget::pick_list::Status::Active,iced::widget::pick_list::Status::Hovered,iced::widget::pick_list::Status::Opened]{
+    let field=pick_style(&theme,status);assert_eq!(field.text_color,menu.text_color);
+    assert_eq!(field.background,Background::Color(color(36,49,69)));
+   }
+  }
+  // Both shortcut selectors, filters and format choices must bind the overlay style.
+  let source=include_str!("ui.rs").split("#[cfg(test)]mod tests").next().unwrap();
+  assert_eq!(source.matches(".style(pick_style)").count(),4);
+  assert_eq!(source.matches(".style(pick_style).menu_style(pick_menu_style)").count(),4);
+ }
  fn clip(v:&str)->Snapshot{Snapshot{source:"synthetic.exe".into(),parts:vec![Part::new("unicode",v.encode_utf16().flat_map(u16::to_le_bytes).collect())]}}
  fn send(a:&mut App,m:Message){drop(a.update(m));assert!(a.error.is_empty(),"UI state error: {}",a.error);}
- fn fixture()->(PathBuf,Db){
-  assert!(storage::allowed());
-  let path=PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap()).join(format!("manager-tests-{}-{}",std::process::id(),now_ms())).join("lab-history.sqlite");
+  fn fixture()->(PathBuf,Db){
+   assert!(storage::allowed());
+   let base=if storage::CANDIDATE{std::env::temp_dir().join("opencode")}else{PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap())};
+   let root=base.join(format!("manager-tests-{}-{}",std::process::id(),now_ms()));
+   let path=if storage::CANDIDATE{root.join("Plugins/Data/mishakov1c.clipboard/history.sqlite")}else{root.join("lab-history.sqlite")};
   std::fs::create_dir_all(path.parent().unwrap()).unwrap();let db=Db::open(&path,Limits::default()).unwrap();(path,db)
  }
  #[test]fn vector_icons_are_visible_distinct_and_colored(){
@@ -623,6 +724,77 @@ fn main()->iced::Result{
   assert!(icon_pixels(Icon::Star,ICON_GOLD).chunks_exact(4).any(|p|p[3]>128&&p[..3]==ICON_GOLD));
  }
  #[test]fn image_zoom_bounds(){assert_eq!(App::zoom_limit(16384,512),1.0);assert!(App::zoom_limit(100,100)<=8.0);}
+  #[test]fn toolbar_settings_request_is_queued_while_status_pending(){
+  let path=std::env::temp_dir().join(format!("clipboard-toolbar-observation-{}-{}",std::process::id(),now_ms())).join("lab-history.sqlite");
+  let mut a=App::with_path(path,true,false,false);a.error.clear();a.manager_link=true;a.manager_pending.request(0x107);a.menu=Some(true);
+  drop(a.update(Message::OpenSettings));
+  assert!(a.manager_pending.pending());assert!(a.menu.is_none());assert!(a.error.is_empty());
+   assert_eq!(a.apply_host_reply(7,1,None),Some(0x106));
+   assert_eq!(a.apply_host_reply(8,1,None),None);assert!(!a.manager_pending.pending());
+  }
+  #[test]fn repeated_settings_clicks_complete_through_actual_reply_handler(){
+   let path=std::env::temp_dir().join("opencode/clipboard-reply-model-no-data/lab-history.sqlite");
+   let mut a=App::with_path(path,true,false,false);a.error.clear();a.manager_link=true;
+   for _ in 0..20{
+    assert_eq!(a.manager_pending.request(0x107),Some(0x107));
+    drop(a.update(Message::OpenSettings));drop(a.update(Message::OpenSettings));
+    assert_eq!(a.apply_host_reply(7,1,None),Some(0x106));assert!(a.recording);
+    assert_eq!(a.apply_host_reply(8,1,None),None);assert!(!a.manager_pending.pending());
+    assert!(a.error.is_empty());
+   }
+   a.manager_pending.request(0x106);
+   assert_eq!(a.apply_host_reply(8,0,None),None);assert!(!a.manager_pending.pending());assert_eq!(a.error,"Cannot open settings");
+   assert_eq!(a.manager_pending.request(0x106),Some(0x106));
+  }
+  #[test]fn reply_receiver_releases_both_status_and_settings_requests(){
+   let (tx,rx)=mpsc::channel();assert!(HOTKEY_RX.set(Mutex::new(rx)).is_ok());
+   let path=std::env::temp_dir().join("opencode/clipboard-receiver-model-no-data/lab-history.sqlite");
+   let mut a=App::with_path(path,true,false,false);a.error.clear();
+   for _ in 0..10{
+    a.manager_pending.request(0x107);tx.send((7,1,None)).unwrap();a.read_hotkey_reply();assert!(!a.manager_pending.pending());
+    a.manager_pending.request(0x106);tx.send((8,1,None)).unwrap();a.read_hotkey_reply();assert!(!a.manager_pending.pending());
+   }
+  }
+ #[test]fn toolbar_local_actions_do_not_depend_on_manager_pending(){
+  let path=std::env::temp_dir().join(format!("clipboard-toolbar-local-{}-{}",std::process::id(),now_ms())).join("lab-history.sqlite");
+  let mut a=App::with_path(path,true,false,false);a.manager_link=true;a.manager_pending.request(0x107);
+  let preview=a.show_preview;drop(a.update(Message::TogglePreview));assert_ne!(a.show_preview,preview);
+  drop(a.update(Message::Menu(true)));assert_eq!(a.menu,Some(true));drop(a.update(Message::Menu(true)));assert!(a.menu.is_none());
+  a.query="synthetic-search".into();drop(a.update(Message::Refresh));assert_eq!(a.query,"synthetic-search");assert!(a.manager_pending.pending());
+ }
+  #[test]fn settings_do_not_open_or_reload_history(){
+  let path=std::env::temp_dir().join(format!("clipboard-settings-isolation-{}-{}",std::process::id(),now_ms())).join("lab-history.sqlite");
+  let mut a=App::with_path(path,true,true,false);
+  assert!(a.watch.is_none());assert!(a.rows.is_empty());assert!(a.error.is_empty());
+  drop(a.update(Message::Refresh));drop(a.update(Message::Tick));
+  assert!(a.watch.is_none());assert!(a.rows.is_empty());assert!(a.detail.is_none());assert!(a.error.is_empty());
+  }
+  #[test]fn format_filters_labels_and_multi_format_history_are_preserved(){
+   let (path,mut db)=fixture();let now=now_ms();
+   let mixed=Snapshot{source:"synthetic.exe".into(),parts:vec![Part::new("unicode","mixed".encode_utf16().flat_map(u16::to_le_bytes).collect()),Part::new("html",b"<b>mixed</b>".to_vec()),Part::new("rtf",br"{\rtf1 mixed}".to_vec())]};
+   let key=storage::storage::digest(&storage::storage::encode(&mixed).unwrap());
+   let mut dib=vec![0;44];dib[..4].copy_from_slice(&40u32.to_le_bytes());dib[4..8].copy_from_slice(&1i32.to_le_bytes());dib[8..12].copy_from_slice(&1i32.to_le_bytes());dib[12]=1;dib[14]=24;
+   let clips=vec![clip("text"),Snapshot{source:"synthetic.exe".into(),parts:vec![Part::new("html",b"<b>html only</b>".to_vec())]},Snapshot{source:"synthetic.exe".into(),parts:vec![Part::new("rtf",br"{\rtf1 rtf only}".to_vec())]},mixed.clone(),Snapshot{source:"synthetic.exe".into(),parts:vec![Part::new("dib",dib)]},Snapshot{source:"synthetic.exe".into(),parts:vec![Part::new("files",br#"["C:\\synthetic\\file.txt"]"#.to_vec())]},clip("https://example.invalid/format-test")];
+   for (i,clip) in clips.iter().enumerate(){assert!(db.save(clip,now+i as i64).unwrap());}
+   db.set_flag(&key,true,true).unwrap();db.set_flag(&key,false,true).unwrap();
+   let before=std::fs::read(&path).unwrap();
+   for en in [true,false]{
+    let mut a=App::with_path(path.clone(),en,false,false);
+    for (filter,count) in [7,3,1,1,1,1,1,2,2].into_iter().enumerate(){
+     send(&mut a,Message::Filter(filter));assert_eq!(a.rows.len(),count,"filter {filter}");
+     for r in &a.rows{assert!(!r.format_names.is_empty());assert!(!storage::format_labels::badges(&r.format_names,en).is_empty());}
+     if filter==7{assert!(a.rows.iter().all(|r|r.format_names.iter().any(|id|id=="html")));}
+     if filter==8{assert!(a.rows.iter().all(|r|r.format_names.iter().any(|id|id=="rtf")));}
+    }
+    send(&mut a,Message::Filter(7));let row=a.rows.iter().find(|r|r.key==key).unwrap();
+    assert_eq!(storage::format_labels::badges(&row.format_names,en),"TXT · HTML · RTF");
+    let selected=row.id;send(&mut a,Message::Select(selected));send(&mut a,Message::Format("html".into()));assert_eq!(a.chosen.as_deref(),Some("html"));
+    drop(a.view());
+   }
+   assert_eq!(db.read(&key).unwrap().unwrap(),storage::storage::decode(&storage::storage::encode(&mixed).unwrap()).unwrap());
+   assert_eq!(std::fs::read(&path).unwrap(),before,"format presentation must not rewrite history");
+   drop(db);std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+  }
  #[test]fn manager_actions_and_preferences(){
   let (path,mut db)=fixture();let now=now_ms();
   for (i,v) in ["alpha","beta","https://example.invalid/test"].iter().enumerate(){assert!(db.save(&clip(v),now+i as i64).unwrap());}

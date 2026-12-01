@@ -164,8 +164,36 @@ impl Store{
    if !found&&r.formats&23!=0{if let Some(parts)=self.read(&r.key)?{for p in parts{if text_part(&p)?.is_some_and(|t|t.to_lowercase().contains(&q)){found=true;break;}}}}
    if found{matches.push(r);}
   }
-  Ok(matches)
- }
+   Ok(matches)
+  }
+   // Read only small format headers; skip all payload bytes through SQLite's read-only BLOB handle.
+  // This is presentation metadata, not a replacement for digest validation in read()/restore.
+   pub fn format_names(&self,key:&[u8;32])->Result<Vec<String>>{
+    use std::io::{Read,Seek,SeekFrom};
+    // Keep the digest lookup and BLOB open in one read snapshot: row IDs can be reused after eviction.
+    let tx=self.db.unchecked_transaction()?;
+    let row=tx.query_row("SELECT id,bytes FROM history WHERE digest=?1",[&key[..]],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).optional()?;
+   let Some((id,size))=row else{return Err(Error::Integrity);};
+    let mut blob=tx.blob_open(rusqlite::DatabaseName::Main,"history","payload",id,true)?;
+   if size<4||size as usize>MAX_ITEM||blob.len()!=size as usize{return Err(Error::Integrity);}
+   let mut count=[0;4];blob.read_exact(&mut count).map_err(|_|Error::Integrity)?;
+   let count=u32::from_le_bytes(count);if !(1..=8).contains(&count){return Err(Error::Integrity);}
+   let mut names=Vec::new();
+   for _ in 0..count{
+    let mut len=[0;1];blob.read_exact(&mut len).map_err(|_|Error::Integrity)?;let len=len[0] as usize;
+    if !(1..=16).contains(&len){return Err(Error::Integrity);}
+    let mut name=vec![0;len];blob.read_exact(&mut name).map_err(|_|Error::Integrity)?;
+    let name=String::from_utf8(name).map_err(|_|Error::Integrity)?;
+    if flag(&name)==0||names.contains(&name){return Err(Error::Integrity);}
+    let mut length=[0;4];blob.read_exact(&mut length).map_err(|_|Error::Integrity)?;
+    let length=u32::from_le_bytes(length) as u64;if length==0{return Err(Error::Integrity);}
+    let next=blob.stream_position().map_err(|_|Error::Integrity)?.checked_add(length).ok_or(Error::Integrity)?;
+    if next>size as u64{return Err(Error::Integrity);}
+    blob.seek(SeekFrom::Start(next)).map_err(|_|Error::Integrity)?;names.push(name);
+   }
+   if blob.stream_position().map_err(|_|Error::Integrity)?!=size as u64{return Err(Error::Integrity);}
+    Ok(names)
+   }
  pub fn set_flag(&mut self,key:&[u8;32],pin:bool,value:bool)->Result<()>{
   let sql=if pin{"UPDATE history SET pinned=?1 WHERE digest=?2"}else{"UPDATE history SET favorite=?1 WHERE digest=?2"};
   self.db.execute(sql,params![value,&key[..]])?;Ok(())
@@ -218,6 +246,20 @@ mod tests{
   let large=Snapshot{source:"synthetic.exe".into(),parts:vec![Part::new("png",vec![0;MAX_ITEM])]};assert_eq!(encode(&large),Err(Error::Invalid));
   let dup=Snapshot{source:"".into(),parts:vec![x.parts[0].clone(),x.parts[0].clone()]};assert_eq!(encode(&dup),Err(Error::Invalid));
   s.clear(false).unwrap();assert_eq!(s.count().unwrap(),1);s.delete(&k).unwrap();assert_eq!(s.count().unwrap(),0);integrity(&s);
+ }
+ #[test]fn format_headers_are_read_only_exact_and_bounded(){
+  let t=Temp::new();let mut s=make(&t,MAX_COUNT,MAX_PAYLOAD);
+  let clip=Snapshot{source:"synthetic.exe".into(),parts:vec![
+   Part::new("unicode",vec![65,0]),Part::new("html",b"<b>synthetic</b>".to_vec()),Part::new("rtf",br"{\rtf1 synthetic}".to_vec()),
+   Part::new("png",vec![23;4*1024*1024]),Part::new("dib",vec![1;40]),Part::new("dibv5",vec![2;124]),Part::new("files",br#"["C:\\synthetic.txt"]"#.to_vec())
+  ]};
+  assert!(s.save(&clip,0).unwrap());let k=key(&clip);let before=std::fs::read(t.path()).unwrap();
+  let ro=Store::readonly(&t.path()).unwrap().unwrap();let names=ro.format_names(&k).unwrap();
+  assert_eq!(names,vec!["dib","dibv5","files","html","png","rtf","unicode"]);
+  assert_eq!(std::fs::read(t.path()).unwrap(),before);drop(ro);
+  assert_eq!(s.read(&k).unwrap().unwrap(),decode(&encode(&clip).unwrap()).unwrap());
+  s.db.execute("UPDATE history SET payload=?1,bytes=?2",params![vec![0u8;4],4]).unwrap();
+  assert_eq!(s.format_names(&k),Err(Error::Integrity));
  }
  #[test]fn count_5001(){
   let t=Temp::new();let mut s=make(&t,MAX_COUNT,MAX_PAYLOAD);

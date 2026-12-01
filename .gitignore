@@ -8,3 +8,9 @@ artifacts/
 *.db
 *.env
 *.log
+
+# Legacy C# build output only. rust/src/bin contains Rust source files.
+/src/**/bin/
+/src/**/obj/
+/tests/**/bin/
+/tests/**/obj/

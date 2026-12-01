@@ -50,6 +50,25 @@ pub fn png_rgba(b:&[u8])->Option<(u32,u32,Vec<u8>)>{
  for p in (0..w*h*channels).step_by(channels){out.extend_from_slice(&pixel(&data,channels,p));}
  Some((w as u32,h as u32,out))
 }
+/// Native-resolution, straight-alpha BGRA DIBV5 for Windows clipboard consumers.
+/// The original PNG remains authoritative (including its original metadata/bit depth).
+/// This transient interoperability representation is never written to history.
+pub fn png_dibv5(b:&[u8])->Option<Vec<u8>>{
+ let (w,h,rgba)=png_rgba(b)?;
+ let size=rgba.len();let mut out=vec![0;124usize.checked_add(size)?];
+ for (offset,value) in [(0,124),(4,w),(8,h),(16,3),(20,u32::try_from(size).ok()?),
+  (40,0x00ff0000),(44,0x0000ff00),(48,0x000000ff),(52,0xff000000),(56,0x73524742),(108,4)]{
+  out[offset..offset+4].copy_from_slice(&value.to_le_bytes());
+ }
+ out[12..14].copy_from_slice(&1u16.to_le_bytes());out[14..16].copy_from_slice(&32u16.to_le_bytes());
+ // Positive DIB height means bottom-up. Do not premultiply or discard transparent RGB.
+ let stride=w as usize*4;
+ for y in 0..h as usize{for x in 0..w as usize{
+  let src=y*stride+x*4;let dst=124+(h as usize-1-y)*stride+x*4;
+  out[dst..dst+4].copy_from_slice(&[rgba[src+2],rgba[src+1],rgba[src],rgba[src+3]]);
+ }}
+ Some(out)
+}
 struct Dib{w:usize,h:usize,top_down:bool,stride:usize,offset:usize,bpp:usize,alpha:bool}
 impl Dib{
  fn parse(b:&[u8])->Option<Self>{

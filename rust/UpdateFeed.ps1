@@ -7,7 +7,7 @@ $hash=(Get-FileHash -Algorithm SHA256 $Package).Hash.ToLowerInvariant()
 $size=(Get-Item $Package).Length
 $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $Package).Path)
 try{$reader=[IO.StreamReader]::new($archive.GetEntry('plugin.json').Open());try{$m=$reader.ReadToEnd()|ConvertFrom-Json}finally{$reader.Dispose()}}finally{$archive.Dispose()}
-if($m.id -cne 'mishakov1c.clipboard' -or $m.version -cne '0.5.2' -or $m.update.provider -cne 'github' -or $m.update.repository -cne 'mishakov1c/app_shelf_clipboard'){throw 'Update manifest mismatch'}
+if($m.id -cne 'mishakov1c.clipboard' -or $m.version -cne '0.5.3' -or $m.update.provider -cne 'github' -or $m.update.repository -cne 'mishakov1c/app_shelf_clipboard'){throw 'Update manifest mismatch'}
 $provider=New-Object Microsoft.CSharp.CSharpCodeProvider
 try{
  $harness=@'
@@ -29,7 +29,7 @@ public static class FeedTest {
   if(AppUpdate.SelectPluginReleasesFromJson(feed,repo,"0.5.2").Length!=0)throw new Exception("Same/old/experimental release offered");
   string next=Release(repo,"v0.5.3","ClipboardPlugin-0.5.3.asplugin",digest,size,true);
   var update=AppUpdate.SelectPluginReleasesFromJson("["+old+","+experimental+","+current+","+next+"]",repo,"0.5.2");
-  if(update.Length!=1||update[0].Version!="0.5.3")throw new Exception("Future canonical update selection failed");
+   if(update.Length!=1||update[0].Version!="0.5.3")throw new Exception("Future canonical update selection failed");
   Console.WriteLine("PASS actual AppShelf release selection: canonical ID feed, historic preview ignored, future version selected");
  }
 }
