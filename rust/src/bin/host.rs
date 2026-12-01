@@ -146,13 +146,14 @@ fn restore(pid:u32,prefix:&str)->Result<(),String>{unsafe{
  }
 }}
 type UiRequest=(u32,u32,Option<Vec<String>>);
-struct UiContext<'a>{dispatcher:usize,tx:&'a mpsc::Sender<UiRequest>,hotkey:u32,settings_enabled:bool,target:Option<storage::restore::PasteTarget>,recording:bool}
-fn apply_hotkey(dispatcher:Hwnd,path:&Path,key:u32,hotkey:&mut u32,hotkey_id:&mut i32)->(bool,i32){unsafe{
- if !matches!(key,0|0x56|0x42|0x4a|0x48){return (false,0);}
- if key==*hotkey{return (storage::preferences::save(path,"hotkey.json",&key).is_ok(),0);}
- let next=if *hotkey_id==0x41{0x42}else{0x41};
+struct UiContext<'a>{dispatcher:usize,tx:&'a mpsc::Sender<UiRequest>,hotkey:u32,history_hotkey:u32,settings_enabled:bool,target:Option<storage::restore::PasteTarget>,recording:bool}
+fn apply_hotkey(dispatcher:Hwnd,path:&Path,key:u32,hotkey:&mut u32,hotkey_id:&mut i32,other:u32,history:bool)->(bool,i32){unsafe{
+ if !matches!(key,0|0x56|0x42|0x4a|0x48)||key!=0&&key==other{return (false,0);}
+ let file=if history{"history-hotkey.json"}else{"hotkey.json"};
+ if key==*hotkey{return (storage::preferences::save(path,file,&key).is_ok(),0);}
+ let base=if history{0x43}else{0x41};let next=if *hotkey_id==base{base+1}else{base};
  if key!=0&&RegisterHotKey(dispatcher,next,0x4006,key)==0{return (false,std::io::Error::last_os_error().raw_os_error().unwrap_or(0));}
- if storage::preferences::save(path,"hotkey.json",&key).is_err(){if key!=0{UnregisterHotKey(dispatcher,next);}return (false,0);}
+ if storage::preferences::save(path,file,&key).is_err(){if key!=0{UnregisterHotKey(dispatcher,next);}return (false,0);}
  if *hotkey!=0{UnregisterHotKey(dispatcher,*hotkey_id);}
  *hotkey=key;*hotkey_id=next;(true,0)
 }}
@@ -167,11 +168,11 @@ impl UiChild{
   let pid=self.pid()?;if pid!=0{restore(pid,prefix)?;return Ok(pid);}
   let exe=std::env::current_exe().map_err(|_|"host exe")?.with_file_name("clipboard_integrated_ui.exe");
   let mut cmd=Command::new(exe);
-  cmd.env("APPSHELF_ICED_LAB_DB",path).env_remove("APPSHELF_LAB_PASTE_TARGET").env_remove("APPSHELF_LAB_HOTKEY_UI")
+  cmd.env("APPSHELF_ICED_LAB_DB",path).env_remove("APPSHELF_LAB_PASTE_TARGET").env_remove("APPSHELF_LAB_HOTKEY_UI").env_remove("APPSHELF_HISTORY_HOTKEY")
    .arg(if en{"--en"}else{"--ru"}).arg(match mode{1=>"--settings",2=>"--quick",_=>"--history"})
    .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).creation_flags(0x08000000);
   if mode==2{if let Some(t)=ctx.target{cmd.env("APPSHELF_LAB_PASTE_TARGET",serde_json::to_string(&t).map_err(|_|"Target encoding")?);}}
-  if mode==1&&ctx.settings_enabled{cmd.env("APPSHELF_LAB_HOTKEY_UI",ctx.hotkey.to_string()).env("APPSHELF_LAB_RECORDING",if ctx.recording{"1"}else{"0"}).stdout(Stdio::piped());}
+  if mode==1&&ctx.settings_enabled{cmd.env("APPSHELF_LAB_HOTKEY_UI",ctx.hotkey.to_string()).env("APPSHELF_HISTORY_HOTKEY",ctx.history_hotkey.to_string()).env("APPSHELF_LAB_RECORDING",if ctx.recording{"1"}else{"0"}).stdout(Stdio::piped());}
   if mode==0&&ctx.settings_enabled{cmd.env("APPSHELF_UI_MANAGER","1").env("APPSHELF_LAB_RECORDING",if ctx.recording{"1"}else{"0"}).stdout(Stdio::piped());}
   let mut child=cmd.spawn().map_err(|_|"UI spawn")?;let pid=child.id();
   if let Some(mut out)=child.stdout.take(){
@@ -248,15 +249,24 @@ fn main(){
   let owner=storage::test_owner();
   let controls=owner.is_some()||(storage::CANDIDATE&&!storage::lab_allowed());
   let general=storage::CANDIDATE||std::env::var("APPSHELF_LAB_GENERAL").as_deref()==Ok("1");
-  let mut hotkey=0u32;let mut hotkey_id=0x41i32;
+  let mut hotkey=0u32;let mut hotkey_id=0x41i32;let mut history_hotkey=0u32;let mut history_hotkey_id=0x43i32;
   let mut diagnostics=storage::diagnostics::Diagnostics::default();
   let mut policy=storage::privacy::Policy::default();let mut recording=false;let mut capture_error=false;let mut store:Option<Store>=None;let mut last_sequence=storage::clipboard_sequence();
   let mut msg:Msg=std::mem::zeroed();
   loop{
    if GetMessageW(&mut msg,null_mut(),0,0)<=0{break;}
-   if msg.message==0x0312&&msg.hwnd==dispatcher&&hotkey!=0&&msg.wparam==hotkey_id as usize{
+   if msg.message==0x0312&&msg.hwnd==dispatcher{
     let modifiers=(msg.lparam as u32)&0xffff;let key=(msg.lparam as u32)>>16;
-    if modifiers==6&&key==hotkey{if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){let target=storage::restore::snapshot_target();if storage::CANDIDATE&&target.is_some(){drop(std::mem::take(&mut quick));}let _=quick.show(path,session.en,2,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:false,target,recording});}}
+    if modifiers==6&&session.started{
+     if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){
+      if hotkey!=0&&key==hotkey&&msg.wparam==hotkey_id as usize{
+       let target=storage::restore::snapshot_target();if storage::CANDIDATE&&target.is_some(){drop(std::mem::take(&mut quick));}
+       let _=quick.show(path,session.en,2,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,history_hotkey,settings_enabled:false,target,recording});
+      }else if history_hotkey!=0&&key==history_hotkey&&msg.wparam==history_hotkey_id as usize{
+       let _=history.show(path,session.en,0,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,history_hotkey,settings_enabled:controls,target:None,recording});
+      }
+     }
+    }
     continue;
    }
    if msg.message==UI_HOTKEY&&msg.hwnd==dispatcher{
@@ -264,7 +274,7 @@ fn main(){
      if controls&&session.started&&history.pid().ok()==Some(pid){
       if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){
        if key==0x106{
-        let ok=settings.show(path,session.en,1,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:true,target:None,recording}).is_ok();
+        let ok=settings.show(path,session.en,1,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,history_hotkey,settings_enabled:true,target:None,recording}).is_ok();
         history.reply(8,ok as u32);
        }else if key==0x107{history.reply(7,(recording as u32)|((capture_error as u32)<<1));}
       }
@@ -283,7 +293,9 @@ fn main(){
          0x101=>{stop_recording(dispatcher,&mut recording);let ok=!storage::CANDIDATE||storage::preferences::save(path,"recording.json",&true).is_ok();if !ok{capture_error=true;}ok},_=>true
         };
         settings.reply(if ok{3}else{2},(recording as u32)|((capture_error as u32)<<1));
-       }else{let (ok,_)=apply_hotkey(dispatcher,path,key,&mut hotkey,&mut hotkey_id);settings.reply(ok as u32,hotkey);}
+       }else if key&!0xff==0x200{
+        let (ok,_)=apply_hotkey(dispatcher,path,key&0xff,&mut history_hotkey,&mut history_hotkey_id,hotkey,true);settings.reply(if ok{9}else{10},history_hotkey);
+       }else{let (ok,_)=apply_hotkey(dispatcher,path,key,&mut hotkey,&mut hotkey_id,history_hotkey,false);settings.reply(ok as u32,hotkey);}
       }
      }
     }
@@ -325,7 +337,9 @@ fn main(){
       }
       if storage::CANDIDATE{match storage::preferences::paused(path){Ok(false)=>{if start_recording(dispatcher,path,&mut store,&mut policy,&mut recording,&mut last_sequence,&mut capture_error).is_err(){capture_error=true;}},Ok(true)=>{},Err(_)=>capture_error=true}}
       let configured=storage::preferences::load::<u32>(path,"hotkey.json").unwrap_or(if storage::CANDIDATE{0x56}else{0});
-      if matches!(configured,0x56|0x42|0x4a|0x48)&&RegisterHotKey(dispatcher,hotkey_id,0x4006,configured)!=0{hotkey=configured;}
+      if hotkey==0&&matches!(configured,0x56|0x42|0x4a|0x48)&&configured!=history_hotkey&&RegisterHotKey(dispatcher,hotkey_id,0x4006,configured)!=0{hotkey=configured;}
+      let configured_history=storage::preferences::load::<u32>(path,"history-hotkey.json").unwrap_or(if storage::CANDIDATE{0x48}else{0});
+      if history_hotkey==0&&matches!(configured_history,0x56|0x42|0x4a|0x48)&&configured_history!=hotkey&&RegisterHotKey(dispatcher,history_hotkey_id,0x4006,configured_history)!=0{history_hotkey=configured_history;}
      },
      Action::Widgets=>{
       let title=localized(session.en,"Буфер обмена","Clipboard");
@@ -334,7 +348,7 @@ fn main(){
      },
      Action::History|Action::Settings|Action::Quick=>{
       if !lab_path(path){return Err("invalid lab path".into());}
-      let ctx=UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:controls&&session.started,target:None,recording};
+      let ctx=UiContext{dispatcher:handle,tx:&ui_tx,hotkey,history_hotkey,settings_enabled:controls&&session.started,target:None,recording};
       let pid=match action{Action::History=>history.show(path,session.en,0,ctx)?,Action::Settings=>settings.show(path,session.en,1,ctx)?,_=>quick.show(path,session.en,2,ctx)?};
       response["uiPid"]=json!(pid);
      },
@@ -353,8 +367,9 @@ fn main(){
      Action::Hotkey=>{
       if owner.is_none()||!session.started||!lab_path(path){return Err("Test hotkey unavailable".into());}
       let key=m.get("key").and_then(Value::as_u64).filter(|v|matches!(*v,0|0x56|0x42|0x4a|0x48)).ok_or("Invalid hotkey")? as u32;
-      let (accepted,win32_error)=apply_hotkey(dispatcher,path,key,&mut hotkey,&mut hotkey_id);
-      response["accepted"]=json!(accepted);response["key"]=json!(hotkey);response["win32Error"]=json!(win32_error);
+      let is_history=m.get("history").and_then(Value::as_bool)==Some(true);
+       let (accepted,win32_error)=if is_history{apply_hotkey(dispatcher,path,key,&mut history_hotkey,&mut history_hotkey_id,hotkey,true)}else{apply_hotkey(dispatcher,path,key,&mut hotkey,&mut hotkey_id,history_hotkey,false)};
+      response["accepted"]=json!(accepted);response["key"]=json!(if is_history{history_hotkey}else{hotkey});response["win32Error"]=json!(win32_error);
      },
      Action::Record=>{
       if !session.started||owner.is_none()||!lab_path(path){return Err("synthetic opt-in unavailable".into());}
@@ -379,14 +394,14 @@ fn main(){
      Action::VerifyFormats=>{store.as_ref().ok_or("no database")?.verify_formats()?;},
      Action::VerifyGeneral=>{if !general{return Err("General lab mode disabled".into());}store.as_ref().ok_or("no database")?.verify_general()?;},
      Action::Seed=>{if recording{return Err("stop before seed".into());}store.as_mut().ok_or("no database")?.seed()?;},
-     Action::Status=>{response["historyPid"]=json!(history.pid()?);response["settingsPid"]=json!(settings.pid()?);response["quickPid"]=json!(quick.pid()?);response["hotkey"]=json!(hotkey);response["recording"]=json!(recording);response["captureError"]=json!(capture_error);response["diagnostics"]=json!(diagnostics);},
+     Action::Status=>{response["historyPid"]=json!(history.pid()?);response["settingsPid"]=json!(settings.pid()?);response["quickPid"]=json!(quick.pid()?);response["hotkey"]=json!(hotkey);response["historyHotkey"]=json!(history_hotkey);response["recording"]=json!(recording);response["captureError"]=json!(capture_error);response["diagnostics"]=json!(diagnostics);},
      _=>{}
     }Ok(())
    })();
    if let Err(e)=result{response["ok"]=json!(false);response["error"]=json!(e);}
    if write_frame(&mut output,&response).is_err()||matches!(action,Action::Shutdown){break;}
   }
-  if recording{RemoveClipboardFormatListener(dispatcher);}if hotkey!=0{UnregisterHotKey(dispatcher,hotkey_id);}KillTimer(dispatcher,0x4141);drop(quick);drop(history);drop(settings);drop(store);DestroyWindow(dispatcher);
+  if recording{RemoveClipboardFormatListener(dispatcher);}if hotkey!=0{UnregisterHotKey(dispatcher,hotkey_id);}if history_hotkey!=0{UnregisterHotKey(dispatcher,history_hotkey_id);}KillTimer(dispatcher,0x4141);drop(quick);drop(history);drop(settings);drop(store);DestroyWindow(dispatcher);
  }
 }
 #[cfg(test)] mod tests{

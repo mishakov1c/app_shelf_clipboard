@@ -1,7 +1,7 @@
 //! Small opt-in lab preferences, separate from history. No writes on passive startup.
 use std::{path::{Path,PathBuf},fs::{self,OpenOptions},io::{Read,Write},os::windows::fs::MetadataExt};
 fn target(db:&Path,name:&str)->Result<PathBuf,String>{
- if !crate::allowed()||!crate::data_path(db)||!matches!(name,"manager.json"|"quick.json"|"settings.json"|"hotkey.json"|"privacy.json"|"recording.json"){return Err("Invalid preferences path".into());}
+ if !crate::allowed()||!crate::data_path(db)||!matches!(name,"manager.json"|"quick.json"|"settings.json"|"hotkey.json"|"history-hotkey.json"|"privacy.json"|"recording.json"){return Err("Invalid preferences path".into());}
  let p=db.parent().ok_or("Missing directory")?.join(name);
  if let Ok(m)=fs::symlink_metadata(&p){if !m.is_file()||m.file_attributes()&0x400!=0{return Err("Unsafe preferences file".into());}}
  Ok(p)
