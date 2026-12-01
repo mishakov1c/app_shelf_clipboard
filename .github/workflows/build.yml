@@ -1,7 +1,7 @@
 name: ClipboardPlugin Rust build and acceptance
 on:
   push:
-    branches: ['experiment/native-clipboard-benchmark', 'main']
+    branches: ['experiment/native-clipboard-benchmark', 'feature/clipboard-0.5.0', 'main']
     paths:
       - 'rust/**'
       - 'plugin.json'
@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   integrated:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/experiment/native-clipboard-benchmark' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/experiment/native-clipboard-benchmark' || github.ref == 'refs/heads/feature/clipboard-0.5.0' || github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:

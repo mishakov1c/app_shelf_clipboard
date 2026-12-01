@@ -21,3 +21,10 @@
 ## 0.4.1 — accepted follow-up
 - [ ] Start recording when enabled, persist deliberate pause, no retroactive capture. Keep password manager/custom exclusions and privacy markers; allow external clipboard capture while own UI is active. Diagnose rejected EXE basenames and marker names in memory only.
 - [ ] Window icon, default Ctrl+Shift+V if available, optional bottom-panel indicator via existing widget API. No AppShelf core changes; navigation redesign is separate.
+
+## 0.5.0 — approved 01.12.2026
+- [x] 0.4.1 manual workstation acceptance: user confirmed all checks including screenshots, automatic recording, update, shortcut, indicator and window icon.
+- [ ] Native-resolution selected image preview; lightweight thumbnails, resizable persistent divider, compact action toolbar, contextual row actions and timestamp/source/size. No schema migration.
+- [ ] Separate image viewer: fit/100%, wheel zoom, pan, explicit export, Esc and double click.
+- [ ] Quick access: safe original-target paste, Enter, Shift+Enter plain, Ctrl+C copy, double click, arrows even while search is focused, close after paste, fallback copy if target inaccessible; no unsafe input on focus change. Retain existing lab-only regression, add isolated real-package tests.
+- [ ] Show live recording status and settings access in manager, verify both locales and 0.4.1 upgrade. Publish only after all agreed functionality and CI acceptance.

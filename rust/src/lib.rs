@@ -194,7 +194,7 @@ pub fn capture(h:Hwnd,owner:u32,expected:u32,s:&mut Store,general:bool,policy:&p
 
 
 pub struct Row{pub id:i64,pub key:[u8;32],pub kind:String,pub title:String,pub pinned:bool,pub favorite:bool,pub source:String,pub captured:i64,pub bytes:i64,pub formats:i64}
-pub struct Detail{pub body:String,pub rgba:Option<Vec<u8>>}
+pub struct Detail{pub body:String,pub rgba:Option<Vec<u8>>,pub image_size:Option<(u32,u32)>}
 pub const THUMB_WIDTH:u32=128;pub const THUMB_HEIGHT:u32=96;
 impl Store{
  pub fn readonly(path:&Path)->Result<Option<Self>,String>{if !data_path(path){return Err("Invalid history path".into());}storage::Store::readonly(path).map(|s|s.map(Self)).map_err(|e|e.to_string())}
@@ -236,22 +236,26 @@ impl Store{
  }
  pub fn detail_part(&self,key:&[u8;32],format:&str)->Result<Detail,String>{
   let p=self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;
-  Self::describe_parts(vec![p.into_iter().find(|p|p.format==format).ok_or("Missing format")?])
+  Self::describe_parts_mode(vec![p.into_iter().find(|p|p.format==format).ok_or("Missing format")?],true)
  }
  pub fn detail_key(&self,key:&[u8;32])->Result<Detail,String>{
   let parts=self.0.read(key).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;Self::describe_parts(parts)
  }
- fn describe_parts(parts:Vec<Part>)->Result<Detail,String>{
-  let mut body=String::new();let mut rgba=None;
+ fn describe_parts(parts:Vec<Part>)->Result<Detail,String>{Self::describe_parts_mode(parts,false)}
+ fn describe_parts_mode(parts:Vec<Part>,full:bool)->Result<Detail,String>{
+  let mut body=String::new();let mut rgba=None;let mut image_size=None;
   // Render text as plain text, never as active HTML/RTF.
   for p in &parts{
    if let Some(text)=storage::text_part(p).map_err(|e|e.to_string())?{
     if !body.is_empty(){body.push_str("\n\n");}body.push_str(&text.chars().take(32768).collect::<String>());
    }
-   if p.format=="png"{rgba=preview::png_thumb(&p.data);}
-   else if matches!(p.format.as_str(),"dib"|"dibv5"){rgba=preview::dib_thumb(&p.data);}
+   if matches!(p.format.as_str(),"png"|"dib"|"dibv5"){
+    if full{
+     if let Some((w,h,pixels))=if p.format=="png"{preview::png_rgba(&p.data)}else{preview::dib_rgba(&p.data)}{image_size=Some((w,h));rgba=Some(pixels);}
+    }else if let Some(pixels)=if p.format=="png"{preview::png_thumb(&p.data)}else{preview::dib_thumb(&p.data)}{image_size=Some((THUMB_WIDTH,THUMB_HEIGHT));rgba=Some(pixels);}
+   }
   }
-  Ok(Detail{body,rgba})
+  Ok(Detail{body,rgba,image_size})
  }
  pub fn modify(path:&Path,key:&[u8;32],action:u8,value:bool)->Result<(),String>{
   if !allowed()||!data_path(path){return Err("Invalid lab path".into());}

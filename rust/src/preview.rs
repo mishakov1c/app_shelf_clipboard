@@ -24,7 +24,7 @@ pub fn png_extent(b:&[u8])->Option<usize>{
   p=end;
  }
 }
-pub fn png_thumb(b:&[u8])->Option<Vec<u8>>{
+fn png_pixels(b:&[u8])->Option<(usize,usize,usize,Vec<u8>)>{
  let extent=png_extent(b)?;let mut decoder=png::Decoder::new(Cursor::new(&b[..extent]));
  decoder.set_transformations(png::Transformations::EXPAND|png::Transformations::STRIP_16);
  decoder.set_limits(png::Limits{bytes:MAX_DECODE});
@@ -34,7 +34,21 @@ pub fn png_thumb(b:&[u8])->Option<Vec<u8>>{
  use png::ColorType::*;
  let channels=match info.color_type{Grayscale=>1,GrayscaleAlpha=>2,Rgb=>3,Rgba=>4,Indexed=>return None};
  if info.bit_depth!=png::BitDepth::Eight||info.buffer_size()!=w.checked_mul(h)?.checked_mul(channels)?{return None;}
- Some(thumbnail(w,h,|x,y|{let p=(y*w+x)*channels;match channels{1=>[data[p],data[p],data[p],255],2=>[data[p],data[p],data[p],data[p+1]],3=>[data[p],data[p+1],data[p+2],255],_=>[data[p],data[p+1],data[p+2],data[p+3]]}}))
+ Some((w,h,channels,data))
+}
+fn pixel(data:&[u8],channels:usize,p:usize)->[u8;4]{match channels{1=>[data[p],data[p],data[p],255],2=>[data[p],data[p],data[p],data[p+1]],3=>[data[p],data[p+1],data[p+2],255],_=>[data[p],data[p+1],data[p+2],data[p+3]]}}
+pub fn png_thumb(b:&[u8])->Option<Vec<u8>>{
+ let (w,h,channels,data)=png_pixels(b)?;
+ Some(thumbnail(w,h,|x,y|pixel(&data,channels,(y*w+x)*channels)))
+}
+/// Decode exactly one selected image at native resolution, with the same
+/// dimensional/decode bounds as thumbnails. Never cache these in list rows.
+pub fn png_rgba(b:&[u8])->Option<(u32,u32,Vec<u8>)>{
+ let (w,h,channels,data)=png_pixels(b)?;
+ if channels==4{return Some((w as u32,h as u32,data));}
+ let mut out=Vec::with_capacity(w.checked_mul(h)?.checked_mul(4)?);
+ for p in (0..w*h*channels).step_by(channels){out.extend_from_slice(&pixel(&data,channels,p));}
+ Some((w as u32,h as u32,out))
 }
 struct Dib{w:usize,h:usize,top_down:bool,stride:usize,offset:usize,bpp:usize,alpha:bool}
 impl Dib{
@@ -67,11 +81,15 @@ pub fn dib_thumb(b:&[u8])->Option<Vec<u8>>{
  let d=Dib::parse(b)?;
  Some(thumbnail(d.w,d.h,|x,y|{let y=if d.top_down{y}else{d.h-1-y};let p=d.offset+y*d.stride+x*d.bpp;[b[p+2],b[p+1],b[p],if d.alpha{b[p+3]}else{255}]}))
 }
-pub fn dib_png(b:&[u8])->Option<Vec<u8>>{
+pub fn dib_rgba(b:&[u8])->Option<(u32,u32,Vec<u8>)>{
  let d=Dib::parse(b)?;let mut rgba=Vec::with_capacity(d.w.checked_mul(d.h)?.checked_mul(4)?);
  for y in 0..d.h{let src_y=if d.top_down{y}else{d.h-1-y};for x in 0..d.w{let p=d.offset+src_y*d.stride+x*d.bpp;rgba.extend_from_slice(&[b[p+2],b[p+1],b[p],if d.alpha{b[p+3]}else{255}]);}}
+ Some((d.w as u32,d.h as u32,rgba))
+}
+pub fn dib_png(b:&[u8])->Option<Vec<u8>>{
+ let (w,h,rgba)=dib_rgba(b)?;
  let mut out=Vec::new();{
-  let mut encoder=png::Encoder::new(&mut out,d.w as u32,d.h as u32);encoder.set_color(png::ColorType::Rgba);encoder.set_depth(png::BitDepth::Eight);
+  let mut encoder=png::Encoder::new(&mut out,w,h);encoder.set_color(png::ColorType::Rgba);encoder.set_depth(png::BitDepth::Eight);
   let mut writer=encoder.write_header().ok()?;writer.write_image_data(&rgba).ok()?;writer.finish().ok()?;
  }Some(out)
 }
@@ -80,8 +98,18 @@ pub fn dib_png(b:&[u8])->Option<Vec<u8>>{
  #[test]fn dib_bounds_and_orientation(){
   let mut b=vec![0;56];b[..4].copy_from_slice(&40u32.to_le_bytes());b[4..8].copy_from_slice(&2u32.to_le_bytes());b[8..12].copy_from_slice(&(-2i32).to_le_bytes());b[12..14].copy_from_slice(&1u16.to_le_bytes());b[14..16].copy_from_slice(&24u16.to_le_bytes());
   b[40..56].copy_from_slice(&[0,0,255,0,255,0,0,0,255,0,0,255,255,255,0,0]);
-  let thumb=dib_thumb(&b).unwrap();assert_eq!(thumb.len(),W*H*4);assert_eq!(&thumb[16*4..17*4],&[255,0,0,255]);assert_eq!(dib_extent(&b),Some(56));let png=dib_png(&b).unwrap();assert_eq!(&png[16..24],&[0,0,0,2,0,0,0,2]);assert_eq!(png_thumb(&png),Some(thumb));assert!(dib_thumb(&b[..55]).is_none());
+  let thumb=dib_thumb(&b).unwrap();assert_eq!(thumb.len(),W*H*4);assert_eq!(&thumb[16*4..17*4],&[255,0,0,255]);assert_eq!(dib_extent(&b),Some(56));let png=dib_png(&b).unwrap();assert_eq!(&png[16..24],&[0,0,0,2,0,0,0,2]);assert_eq!(png_thumb(&png),Some(thumb));assert_eq!(png_rgba(&png),dib_rgba(&b));assert_eq!(dib_rgba(&b).unwrap().2.len(),16);assert!(dib_thumb(&b[..55]).is_none());
   b[4..8].copy_from_slice(&u32::MAX.to_le_bytes());assert!(dib_thumb(&b).is_none());
+ }
+ #[test]fn selected_preview_preserves_native_pixels(){
+  let (w,h)=(640u32,360u32);let mut rgba=vec![0u8;w as usize*h as usize*4];
+  for (i,px) in rgba.chunks_exact_mut(4).enumerate(){px.copy_from_slice(&[(i%251) as u8,90,170,255]);}
+  let mut encoded=Vec::new();{
+   let mut encoder=png::Encoder::new(&mut encoded,w,h);encoder.set_color(png::ColorType::Rgba);encoder.set_depth(png::BitDepth::Eight);
+   let mut writer=encoder.write_header().unwrap();writer.write_image_data(&rgba).unwrap();writer.finish().unwrap();
+  }
+  assert_eq!(png_rgba(&encoded),Some((w,h,rgba)));assert_eq!(png_thumb(&encoded).unwrap().len(),W*H*4);
+  assert!(png_rgba(b"invalid").is_none());
  }
  #[test]fn png_rejects_bad_header(){assert!(png_thumb(b"not png").is_none());assert!(png_extent(b"\x89PNG\r\n\x1a\n").is_none());}
 }
