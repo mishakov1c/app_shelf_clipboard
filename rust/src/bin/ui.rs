@@ -488,7 +488,7 @@ impl App{
         "owner_window_missing"=>self.t("Нет окна-владельца","No owner window"),
         "owner_pid_unavailable"=>self.t("PID владельца недоступен","Owner PID unavailable"),
         "owner_process_unavailable"=>self.t("Процесс владельца недоступен","Owner process unavailable"),
-        "rdp_history_override"=>self.t("Системный RDP: разрешена история","System RDP: history allowed"),
+        "rdp_marker_override"=>self.t("Системный RDP: разрешена локальная история","System RDP: local history allowed"),
         _=>v
        })).unwrap_or_default();body=body.push(text(format!("{} {} — {}{}",(storage::storage::now_ms().saturating_sub(e.at)/1000).max(0),self.t("сек. назад","sec ago"),self.outcome_label(e.outcome),detail)).size(12));
        if let Some(states)=e.markers{

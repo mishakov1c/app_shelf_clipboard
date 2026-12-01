@@ -85,6 +85,11 @@ Session capture diagnostics and rounded dark-only interface, same candidate plug
 Canonical plugin ID mishakov1c.clipboard, version 0.4.0. GitHub update source is the original repository; only canonical numeric tags are eligible in AppShelf. The old experimental ID and its data are separate. No migration of C# or preview databases; neither is removed or overwritten. The Rust database uses history.sqlite, distinct from legacy C# history.sqlite3. Language follows AppShelf (RU/EN); no independent selector. Capture retries up to five times with a fresh owner/sequence and 20 ms between busy or changed outcomes; privacy checks remain terminal. Counters distinguish recovered changes and terminal rejections. Delayed PNG fixture and deterministic retry tests are added. Release publication requires the accepted main-branch commit; experimental branch only builds and tests.
 
 
-## 0.5.4 follow-up (current candidate)
+## 0.5.4 follow-up (historical)
 
 See [release notes](RELEASE-NOTES-0.5.4.md) for the current RDP transport exception, bounded owner retries and full-width text preview. Earlier stages above are historical. The RDP exception is restricted to verified Windows system-directory rdpclip.exe/mstsc.exe in the current session, only the explicit history-deny DWORD; all other denials remain. Actual RDP and resource acceptance are pending.
+
+
+## 0.5.5 follow-up (current candidate)
+
+The real RDP test of 0.5.4 showed both DWORD markers explicitly deny history/cloud. The first exception worked and the cloud flag blocked capture. For the already verified system-directory RDP transport in the same session, both explicit deny DWORDs now permit local history. No cloud upload exists; other privacy markers, malformed/unreadable values and owner/foreground exclusions remain enforced. See [release notes](RELEASE-NOTES-0.5.5.md). Real RDP acceptance is pending.

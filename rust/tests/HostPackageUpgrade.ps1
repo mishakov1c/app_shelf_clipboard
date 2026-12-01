@@ -30,15 +30,15 @@ public static class ClipboardPackageUpgradeTests {
      using(var src=entry.Open())using(var dest=output.CreateEntry(entry.FullName).Open()){
       if(entry.FullName=="plugin.json"){
        string manifest;using(var reader=new StreamReader(src))manifest=reader.ReadToEnd();
-        Assert(manifest.Contains("\"version\": \"0.5.4\""),"candidate version");
-        byte[] bytes=Encoding.UTF8.GetBytes(manifest.Replace("\"version\": \"0.5.4\"","\"version\": \"0.5.3\""));
+        Assert(manifest.Contains("\"version\": \"0.5.5\""),"candidate version");
+        byte[] bytes=Encoding.UTF8.GetBytes(manifest.Replace("\"version\": \"0.5.5\"","\"version\": \"0.5.4\""));
        dest.Write(bytes,0,bytes.Length);
       }else src.CopyTo(dest);
      }
     }
    }
    var store=new PluginPackageStore(Path.Combine(root,"profile"));
-   Assert(store.Install(old,delegate{return true;}).Version=="0.5.3","synthetic old manifest install");
+   Assert(store.Install(old,delegate{return true;}).Version=="0.5.4","synthetic old manifest install");
    string data=store.GetDataDirectory(id),backup=Path.Combine(root,"backup");
    Directory.CreateDirectory(backup);
    string[] names={"history.sqlite","privacy.json","settings.json","manager.json","recording.json","hotkey.json","history-hotkey.json"};
@@ -48,28 +48,28 @@ public static class ClipboardPackageUpgradeTests {
    }
    // Sentinels prove installer opacity/byte preservation, not SQLite migration or old executable behavior.
    store.SetEnabled(id,true);
-    Assert(store.Install(package,delegate{return true;},id,null,backup,true).Version=="0.5.4","actual candidate upgrade");
+    Assert(store.Install(package,delegate{return true;},id,null,backup,true).Version=="0.5.5","actual candidate upgrade");
    Assert(!store.List()[0].Enabled,"upgrade disabled until explicit enable");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"upgrade changed "+names[i]);
    string[] previous=Directory.GetFiles(Path.Combine(backup,"BeforePluginUpdate"),"*.asplugin");
    Assert(previous.Length==1,"previous package backup");
-   Assert(PluginPackageStore.ReadArchivedManifest(previous[0],id).Version=="0.5.3","old package backup validated");
+   Assert(PluginPackageStore.ReadArchivedManifest(previous[0],id).Version=="0.5.4","old package backup validated");
    string before=Hash(previous[0]);
    bool equalRejected=false;
    try{store.Install(package,delegate{return true;},id,null,backup,true);}catch(InvalidDataException){equalRejected=true;}
    Assert(equalRejected,"same version requires explicit reinstall permission");
    Assert(store.Install(package,delegate{return false;},id,null,backup,true,null,true)==null,"reinstall cancellation");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"cancellation changed "+names[i]);
-    Assert(store.Install(package,delegate{return true;},id,null,backup,true,null,true).Version=="0.5.4","explicit repeat install");
+    Assert(store.Install(package,delegate{return true;},id,null,backup,true,null,true).Version=="0.5.5","explicit repeat install");
    Assert(Hash(previous[0])==before,"repeat install changed existing backup");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"repeat changed "+names[i]);
    bool rejected=false;
    try{store.Install(package,delegate{return true;},id,null,backup,true,new string('0',64));}catch(InvalidDataException){rejected=true;}
-    Assert(rejected&&store.ReadInstalled(id).Version=="0.5.4","bad hash did not preserve installed version");
+    Assert(rejected&&store.ReadInstalled(id).Version=="0.5.5","bad hash did not preserve installed version");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"failed install changed "+names[i]);
    string inventory=Encoding.UTF8.GetString(store.CaptureBackup());
    Assert(!inventory.Contains("synthetic-sentinel")&&!inventory.Contains("history.sqlite"),"history leaked into backup");
-    Console.WriteLine("PASS: actual Clipboard beta archive, synthetic 0.5.3 manifest upgrade/reinstall/hash refusal; seven data sentinels and prior backup unchanged; no private data in backup");
+    Console.WriteLine("PASS: actual Clipboard beta archive, synthetic 0.5.4 manifest upgrade/reinstall/hash refusal; seven data sentinels and prior backup unchanged; no private data in backup");
   }finally{Directory.Delete(root,true);}
  }
 }}
