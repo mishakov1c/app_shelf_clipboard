@@ -36,3 +36,7 @@ Implementation branch: manager native-resolution preview, compact actions and co
 - [ ] Independent configurable history shortcut (default Ctrl+Shift+H when free); keep existing quick shortcut and reject conflicts without replacing either key. Persist both and reuse manager window.
 - [ ] Quick access: image thumbnails and selected full-resolution image preview; hide preview when text is selected. No changes to storage, capture, or paste safety.
 - [ ] Windows CI, screenshots and real workstation acceptance before stable release.
+
+## Будущие доработки — компактный индикатор (01.12.2026)
+
+- [ ] Согласовать с общей задачей [ядра AppShelf](https://github.com/mishakov1c/app_shelf/blob/main/ROADMAP.md): не повторять Clipboard / «Буфер обмена» в содержимом одноимённого индикатора; выводить только состояние записи, паузы или ошибки. Клик по-прежнему открывает историю; содержимое клипов не показывать. Сохранить ID и совместимость API, проверить RU/EN. Релиз не назначен; пока не разрабатывать.
