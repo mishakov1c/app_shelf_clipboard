@@ -136,17 +136,40 @@ fn apply_hotkey(dispatcher:Hwnd,path:&Path,key:u32,hotkey:&mut u32,hotkey_id:&mu
  if *hotkey!=0{UnregisterHotKey(dispatcher,*hotkey_id);}
  *hotkey=key;*hotkey_id=next;(true,0)
 }}
-#[derive(Default)]struct UiChild(Option<Child>);
+#[derive(Default)]struct UiChild(Option<Child>,Option<std::sync::Arc<std::sync::atomic::AtomicBool>>);
 impl UiChild{
+ fn cancel_activation(&mut self){
+  if let Some(cancel)=self.1.take(){cancel.store(true,std::sync::atomic::Ordering::Release);}
+ }
+ fn activate_window(&mut self,pid:u32,prefix:&'static str,origin:storage::window_focus::Origin)->Result<u32,String>{
+  self.cancel_activation();
+  match storage::window_focus::activate(pid,prefix,origin){
+   Ok(_)=>Ok(pid),
+   Err(e) if e==storage::window_focus::READINESS_TIMEOUT=>{
+    // Only a live child can have an outstanding startup request. A separate
+    // bounded worker allows the protocol and capture loop to keep servicing IPC.
+    if self.pid()?!=pid{return Err(format!("UI child exited before readiness: {prefix} (PID {pid})"));}
+    let cancel=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    self.1=Some(cancel.clone());
+    thread::Builder::new().name("clipboard-ui-readiness".into()).spawn(move||{
+     if let Err(e)=storage::window_focus::activate_deferred(pid,prefix,origin,&cancel){
+      if !cancel.load(std::sync::atomic::Ordering::Acquire){eprintln!("UI readiness: {prefix} (PID {pid}): {e}");}
+     }
+    }).map_err(|e|format!("Cannot start UI readiness worker: {e}"))?;
+    Ok(pid)
+   },
+   Err(e)=>Err(format!("{prefix} (PID {pid}): {e}"))
+  }
+ }
  fn pid(&mut self)->Result<u32,String>{
   if let Some(c)=self.0.as_mut(){if c.try_wait().map_err(|_|"UI status")?.is_none(){return Ok(c.id());}}
-  self.0=None;Ok(0)
+  self.cancel_activation();self.0=None;Ok(0)
  }
  fn show(&mut self,path:&Path,en:bool,mode:u8,ctx:UiContext<'_>)->Result<u32,String>{
   let prefix=match mode{1=>localized(en,"ClipboardPlugin — Настройки","ClipboardPlugin — Settings"),2=>localized(en,"Буфер обмена — Быстрый доступ","Clipboard — Quick access"),_=>localized(en,"AppShelf — Буфер обмена","AppShelf — Clipboard")};
   let origin=storage::window_focus::foreground();
   let pid=self.pid()?;if pid!=0{
-   storage::window_focus::activate(pid,prefix,origin)?;return Ok(pid);
+   return self.activate_window(pid,prefix,origin);
   }
   let exe=std::env::current_exe().map_err(|_|"host exe")?.with_file_name("clipboard_integrated_ui.exe");
   let mut cmd=Command::new(exe);
@@ -171,7 +194,7 @@ impl UiChild{
    }});
   }
   self.0=Some(child);
-  storage::window_focus::activate(pid,prefix,origin)?;Ok(pid)
+  self.activate_window(pid,prefix,origin)
  }
  fn diagnostics_reply(&mut self,d:&storage::diagnostics::Diagnostics,recording:bool,fault:bool){
   if let Some(input)=self.0.as_mut().and_then(|c|c.stdin.as_mut()){
@@ -187,6 +210,7 @@ impl UiChild{
  }
 }
 impl Drop for UiChild{fn drop(&mut self){
+ self.cancel_activation();
  if let Some(mut c)=self.0.take(){drop(c.stdin.take());let until=Instant::now()+Duration::from_millis(600);
   while Instant::now()<until{if matches!(c.try_wait(),Ok(Some(_))){return;}thread::sleep(Duration::from_millis(20));}
   let _=c.kill();let _=c.wait();

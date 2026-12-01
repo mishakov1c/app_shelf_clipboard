@@ -1,5 +1,5 @@
 //! Explicit user-invoked activation only; no cross-process ownership, TopMost or injected input.
-use std::{ffi::c_void,ptr::null_mut,time::{Duration,Instant}};
+use std::{ffi::c_void,ptr::null_mut,sync::atomic::{AtomicBool,Ordering},time::{Duration,Instant}};
 type Hwnd=*mut c_void;
 #[link(name="user32")]extern "system"{
  fn GetForegroundWindow()->Hwnd;
@@ -62,11 +62,20 @@ fn flash(h:Hwnd){unsafe{
  let mut info=FlashInfo{size:std::mem::size_of::<FlashInfo>() as u32,window:h,flags:2,count:3,timeout:0};
  FlashWindowEx(&mut info);
 }}
-pub fn activate(process:u32,prefix:&str,origin:Origin)->Result<Activation,String>{unsafe{
- let until=Instant::now()+Duration::from_millis(2500);
+pub const READINESS_TIMEOUT:&str="UI window readiness timeout";
+pub fn activate(process:u32,prefix:&str,origin:Origin)->Result<Activation,String>{
+ activate_until(process,prefix,origin,Duration::from_millis(2500),None)
+}
+// Slow cold starts must not hold the host's IPC dispatcher past the caller deadline.
+pub fn activate_deferred(process:u32,prefix:&str,origin:Origin,cancel:&AtomicBool)->Result<Activation,String>{
+ activate_until(process,prefix,origin,Duration::from_secs(12),Some(cancel))
+}
+fn activate_until(process:u32,prefix:&str,origin:Origin,budget:Duration,cancel:Option<&AtomicBool>)->Result<Activation,String>{unsafe{
+ let until=Instant::now()+budget;
  let mut configured=null_mut();
  let mut attempted:Option<Instant>=None;
  loop{
+  if cancel.is_some_and(|c|c.load(Ordering::Acquire)){return Err("UI activation cancelled".into());}
   let h=locate(process,prefix);
   if !h.is_null()&&(IsWindow(h)==0||pid(h)!=process){return Err("UI window closed".into());}
   if !h.is_null(){
@@ -110,7 +119,7 @@ pub fn activate(process:u32,prefix:&str,origin:Origin)->Result<Activation,String
      if result==Activation::Visible{flash(h);}return Ok(result);
     }
    }
-   return Err("UI window readiness timeout".into());
+   return Err(READINESS_TIMEOUT.into());
   }
   std::thread::sleep(Duration::from_millis(25));
  }

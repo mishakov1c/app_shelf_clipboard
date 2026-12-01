@@ -129,6 +129,16 @@ public static class ClipboardHostTests
         Assert(window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, close)) != null,
             "Missing localized close button");
     }
+    static void Open(PluginRuntime runtime, int pid, string locale, string command)
+    {
+        Console.WriteLine("CASE " + locale + " invoke " + command + " host=" + pid);
+        try {
+            if (command == "settings") runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
+            else runtime.InvokeAsync(Id, Version, command).GetAwaiter().GetResult();
+        } catch (Exception e) {
+            throw new Exception("Invoke " + locale + " " + command + " failed: " + Describe(pid), e);
+        }
+    }
     public static void Run(string folder, string package)
     {
         foreach (string locale in new[] { "ru-RU", "en-US" })
@@ -163,17 +173,17 @@ public static class ClipboardHostTests
                     commands[0].Label == (en ? "Clipboard history" : "История буфера"), "Host handshake/locale");
                 string history = en ? "AppShelf — Clipboard (0)" : "AppShelf — Буфер обмена (0)";
                 string settings = en ? "ClipboardPlugin — Settings" : "ClipboardPlugin — Настройки";
-                runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
+                Open(runtime, runtime.State(Id).ProcessId, locale, "open");
                 var h = Ready(pid, history);
-                runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
+                Open(runtime, runtime.State(Id).ProcessId, locale, "settings");
                 var s = Ready(pid, settings);
                 Assert(Window(pid, history) == h, "History disappeared opening settings");
                 Assert(Children(pid).Length == 2, "Expected exactly two UI child processes");
                 string quick = en ? "Clipboard — Quick access" : "Буфер обмена — Быстрый доступ";
-                runtime.InvokeAsync(Id, Version, "quick").GetAwaiter().GetResult();
+                Open(runtime, runtime.State(Id).ProcessId, locale, "quick");
                 var q = Ready(pid, quick);
                 Assert(Children(pid).Length == 3, "Expected quick window child");
-                runtime.InvokeAsync(Id, Version, "quick").GetAwaiter().GetResult();
+                Open(runtime, runtime.State(Id).ProcessId, locale, "quick");
                 Assert(Window(pid, quick) == q, "Quick window duplicated");
                 Assert(PostMessage(q, 0x10, IntPtr.Zero, IntPtr.Zero), "Quick close post failed");
                 Wait(delegate { return Children(pid).Length == 2 && Window(pid, quick) == IntPtr.Zero; }, "Quick child did not exit");
@@ -181,18 +191,18 @@ public static class ClipboardHostTests
                 ShowWindow(h, 6);
                 Wait(delegate { return IsIconic(h); }, "History window did not minimize");
                 Console.WriteLine("PASS " + locale + ": actual history minimized");
-                runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
+                Open(runtime, runtime.State(Id).ProcessId, locale, "open");
                 Wait(delegate { return Window(pid, history) == h && !IsIconic(h); }, "Reinvoke did not restore existing window");
                 Console.WriteLine("PASS " + locale + ": same history window restored");
-                runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
+                Open(runtime, runtime.State(Id).ProcessId, locale, "settings");
                 Assert(Window(pid, settings) == s, "Settings window duplicated");
                 PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero);
                 PostMessage(s, 0x10, IntPtr.Zero, IntPtr.Zero);
                 Wait(delegate { return Window(pid, history) == IntPtr.Zero && Window(pid, settings) == IntPtr.Zero; }, "Windows not closed");
                 Wait(delegate { return Children(pid).Length == 0; }, "UI children did not exit");
                 Assert(runtime.State(Id).Status == "running", "Window close stopped session");
-                runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
-                runtime.OpenSettingsAsync(Id, Version).GetAwaiter().GetResult();
+                Open(runtime, runtime.State(Id).ProcessId, locale, "open");
+                Open(runtime, runtime.State(Id).ProcessId, locale, "settings");
                 Ready(pid, history); Ready(pid, settings);
                 Assert(Children(pid).Length == 2, "Reopen child count");
                 runtime.CheckHealthAsync().GetAwaiter().GetResult();
@@ -201,7 +211,7 @@ public static class ClipboardHostTests
                 Exited(pid); foreach (int child in children) Exited(child);
                 Assert(!store.List()[0].Enabled && runtime.State(Id).Status == "idle", "Disable state");
                 runtime.SetEnabledAsync(Id, true).GetAwaiter().GetResult();
-                runtime.InvokeAsync(Id, Version, "open").GetAwaiter().GetResult();
+                Open(runtime, runtime.State(Id).ProcessId, locale, "open");
                 pid = runtime.State(Id).ProcessId;
                 Ready(pid, history);
                 finalChildren = Children(pid); Assert(finalChildren.Length == 1, "Final child missing");
