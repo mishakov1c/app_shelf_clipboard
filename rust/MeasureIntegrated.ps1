@@ -440,8 +440,10 @@ try{
   $sw=[Diagnostics.Stopwatch]::StartNew()
   do{$recording=(Request 'labStatus').recording;if(-not $recording){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
   if($recording){throw 'UI pause failed'}
-  [void][IntegratedWindow]::PostMessage((SettingsWindow $s),0x10,[IntPtr]::Zero,[IntPtr]::Zero)
-  if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Privacy settings close failed'};$s.Dispose()
+  if(-not [IntegratedWindow]::PostMessage((SettingsWindow $s),0x10,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Privacy settings close post failed'}
+  $closeClock=[Diagnostics.Stopwatch]::StartNew()
+  do{[Windows.Forms.Application]::DoEvents();if([IntegratedWindow]::WaitForSingleObject($s.Handle,25) -eq 0){break}}while($closeClock.ElapsedMilliseconds -lt 5000)
+  if([IntegratedWindow]::WaitForSingleObject($s.Handle,0) -ne 0){throw 'Privacy settings close failed'};$s.Dispose()
   Record 'actual privacy editor, explicit consent and pause' 1 'pass'
   [void](Request 'labPrivacy' @{exclusions=@($exeName)})
   [void](Request 'labRecord');$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-EXCLUDED-AGAIN');Start-Sleep -Milliseconds 600;WaitCount 3
@@ -491,14 +493,18 @@ try{
   [IntegratedWindow]::Chord(0x2E,$true);Start-Sleep -Milliseconds 200;[IntegratedWindow]::Tap(0x0D);WaitFlags 0 0 0;WaitTitle $u 0
   CloseUI $u
   Record 'actual manager search, pin, favorite, live refresh, cancel, clear unpinned/all' 1 'pass'
+  ActivateWriter
+  if(-not [IntegratedWindow]::AllowSetForegroundWindow([uint32]$p.Id)){throw 'Synthetic settings caller could not grant host foreground permission'}
   $settings=Request 'settings';$children.Add([int]$settings.uiPid);$s=WaitWindow $settings.uiPid 'ClipboardPlugin — Settings'
+  if([IntegratedWindow]::GetForegroundWindow() -ne (SettingsWindow $s)){throw 'Explicit settings open did not receive foreground'}
+  Record 'explicit settings open receives foreground' 1 'pass'
   $reserveId=0x6671
   if(-not [IntegratedWindow]::RegisterHotKey($hwnd,$reserveId,0x4006,0x4A)){throw 'Cannot reserve settings test shortcut'}
   try{
    ActivateUI $s;[IntegratedWindow]::Chord(0x34,$false);Start-Sleep -Milliseconds 2300
    if((Request 'labStatus').hotkey -ne 0){throw 'Settings UI conflict accepted'}
   }finally{[void][IntegratedWindow]::UnregisterHotKey($hwnd,$reserveId)}
-  [IntegratedWindow]::Chord(0x34,$false)
+  ActivateUI $s;[IntegratedWindow]::Chord(0x34,$false)
   $sw=[Diagnostics.Stopwatch]::StartNew()
   do{$active=(Request 'labStatus').hotkey;if($active -eq 0x4A){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
   if($active -ne 0x4A){throw 'Settings UI registration failed'}

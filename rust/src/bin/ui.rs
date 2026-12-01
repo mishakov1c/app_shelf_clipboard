@@ -310,7 +310,7 @@ impl App{
   if let Some(child)=self.viewer_child.as_mut(){
    if viewer_matches&&matches!(child.try_wait(),Ok(None)){
     let pid=child.id();let prefix=self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer");
-    if let Err(e)=storage::window_focus::activate(pid,prefix,storage::window_focus::foreground(),true){self.error=e;}
+    if let Err(e)=storage::window_focus::activate(pid,prefix,storage::window_focus::foreground()){self.error=e;}
     return;
    }
   }
@@ -325,10 +325,9 @@ impl App{
     .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::inherit()).creation_flags(0x08000000);
    let origin=storage::window_focus::foreground();
    let child=cmd.spawn().map_err(|_|"Cannot start image viewer".to_owned())?;
-   storage::window_focus::grant(child.id());
    let prefix=self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer");
    // Keep the child even if Windows refuses foreground activation, so repeated clicks reuse it.
-   if let Err(e)=storage::window_focus::activate(child.id(),prefix,origin,true){self.error=e;}
+   if let Err(e)=storage::window_focus::activate(child.id(),prefix,origin){self.error=e;}
    Ok(child)
   })();
   match result{Ok(child)=>{self.viewer_child=Some(child);VIEWER_SELECTION.with(|v|*v.borrow_mut()=Some((key,format)));},Err(e)=>self.error=e}

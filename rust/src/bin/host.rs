@@ -146,8 +146,7 @@ impl UiChild{
   let prefix=match mode{1=>localized(en,"ClipboardPlugin — Настройки","ClipboardPlugin — Settings"),2=>localized(en,"Буфер обмена — Быстрый доступ","Clipboard — Quick access"),_=>localized(en,"AppShelf — Буфер обмена","AppShelf — Clipboard")};
   let origin=storage::window_focus::foreground();
   let pid=self.pid()?;if pid!=0{
-   storage::window_focus::grant(pid);
-   storage::window_focus::activate(pid,prefix,origin,mode==1)?;return Ok(pid);
+   storage::window_focus::activate(pid,prefix,origin)?;return Ok(pid);
   }
   let exe=std::env::current_exe().map_err(|_|"host exe")?.with_file_name("clipboard_integrated_ui.exe");
   let mut cmd=Command::new(exe);
@@ -172,8 +171,7 @@ impl UiChild{
    }});
   }
   self.0=Some(child);
-  storage::window_focus::grant(pid);
-  storage::window_focus::activate(pid,prefix,origin,mode==1)?;Ok(pid)
+  storage::window_focus::activate(pid,prefix,origin)?;Ok(pid)
  }
  fn diagnostics_reply(&mut self,d:&storage::diagnostics::Diagnostics,recording:bool,fault:bool){
   if let Some(input)=self.0.as_mut().and_then(|c|c.stdin.as_mut()){
