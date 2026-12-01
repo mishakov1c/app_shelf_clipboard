@@ -132,6 +132,22 @@ public static class IntegratedWindow{
  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L,T,R,B; }
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(uint pid);
+ private delegate bool EnumWindowsCallback(IntPtr h,IntPtr data);
+ [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsCallback callback,IntPtr data);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h,System.Text.StringBuilder text,int count);
+ public static IntPtr FindVisibleWindow(uint pid,string title) {
+  IntPtr found=IntPtr.Zero;bool ambiguous=false;
+  EnumWindows(delegate(IntPtr h,IntPtr data){
+   uint owner;
+   if(GetWindowThreadProcessId(h,out owner)==0||owner!=pid||!IsWindowVisible(h))return true;
+   var text=new System.Text.StringBuilder(512);
+   if(GetWindowText(h,text,text.Capacity)<=0||!String.Equals(text.ToString(),title,StringComparison.Ordinal))return true;
+   if(found!=IntPtr.Zero){ambiguous=true;return false;}
+   found=h;return true;
+  },IntPtr.Zero);
+  return ambiguous?IntPtr.Zero:found;
+ }
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern IntPtr GetFocus();
  [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
@@ -220,17 +236,23 @@ function WaitWindow([int]$child,[string]$title){
  [void]$u.Handle
  do{
   $u.Refresh();if($u.HasExited){throw "UI exited during startup: $($u.ExitCode)"}
-  $h=$u.MainWindowHandle
-  if($u.MainWindowTitle -eq $title -and [IntegratedWindow]::Responds($h,[uint32]$child)){
+  # Owned top-level windows are excluded by Process.MainWindowHandle.
+  $h=[IntegratedWindow]::FindVisibleWindow([uint32]$child,$title)
+  if([IntegratedWindow]::Responds($h,[uint32]$child)){
    Start-Sleep -Milliseconds 500
    $u.Refresh();if($u.HasExited){throw "UI exited during initialization: $($u.ExitCode)"}
-   if($u.MainWindowHandle -eq $h -and $u.MainWindowTitle -eq $title -and [IntegratedWindow]::Responds($h,[uint32]$child)){
+   if([IntegratedWindow]::FindVisibleWindow([uint32]$child,$title) -eq $h -and [IntegratedWindow]::Responds($h,[uint32]$child)){
     Write-Host "UI ready: PID $child, HWND $h";return $u
    }
   }
   Start-Sleep -Milliseconds 25
  }while($s.ElapsedMilliseconds -lt 15000)
  $u.Dispose();throw "UI window not ready: $title"
+}
+function SettingsWindow($proc){
+ $h=[IntegratedWindow]::FindVisibleWindow([uint32]$proc.Id,'ClipboardPlugin — Settings')
+ if(-not [IntegratedWindow]::Responds($h,[uint32]$proc.Id)){throw "Settings HWND unavailable for PID $($proc.Id)"}
+ return $h
 }
 function OpenHistory([int]$n){
  $r=Request 'invoke' @{commandId='open'};$children.Add([int]$r.uiPid)
@@ -302,12 +324,12 @@ try{
   ActivateWriter
   $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE');Start-Sleep -Milliseconds 600
   $u=OpenHistory 1;CloseUI $u
-  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
-  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate settings foreground unavailable'}
+  [void][IntegratedWindow]::SetForegroundWindow((SettingsWindow $s));Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne (SettingsWindow $s)){throw 'Candidate settings foreground unavailable'}
   $last=[SyntheticClipboard]::WriteFormat($hwnd,'png');Start-Sleep -Milliseconds 600
   $u=OpenHistory 2;CloseUI $u
-  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
-  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate settings foreground unavailable'}
+  [void][IntegratedWindow]::SetForegroundWindow((SettingsWindow $s));Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne (SettingsWindow $s)){throw 'Candidate settings foreground unavailable'}
   [IntegratedWindow]::Chord(0x52,$false);Start-Sleep -Milliseconds 2200
   if((Request 'getWidgets').widgets[0].elements[0].label -cne 'Paused'){throw 'Candidate pause failed'}
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PAUSED');Start-Sleep -Milliseconds 600
@@ -320,8 +342,8 @@ try{
   $u=OpenHistory 2;CloseUI $u
   if((Request 'getWidgets').widgets[0].elements[0].label -cne 'Paused'){throw 'Pause lost on restart'}
   $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Settings'
-  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
-  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate resume foreground unavailable'}
+  [void][IntegratedWindow]::SetForegroundWindow((SettingsWindow $s));Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne (SettingsWindow $s)){throw 'Candidate resume foreground unavailable'}
   [IntegratedWindow]::Chord(0x52,$false);Start-Sleep -Milliseconds 2200
   if((Request 'getWidgets').widgets[0].elements[0].label -cne 'Recording'){throw 'Resume failed'}
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-RESUMED');Start-Sleep -Milliseconds 600
@@ -334,8 +356,8 @@ try{
   $u=OpenHistory 4;CloseUI $u
   # Actual package keyboard paste: isolated test writer only.
   $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Settings'
-  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
-  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate hotkey settings not foreground'}
+  [void][IntegratedWindow]::SetForegroundWindow((SettingsWindow $s));Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne (SettingsWindow $s)){throw 'Candidate hotkey settings not foreground'}
   [IntegratedWindow]::Chord(0x34,$false);Start-Sleep -Milliseconds 2300
   if((Get-Content -Raw (Join-Path $root 'hotkey.json')|ConvertFrom-Json) -ne 0x4A){throw 'Candidate quick shortcut configuration failed'}
   $field=[Windows.Forms.TextBox]::new();$field.Multiline=$true;$field.Dock='Fill';$writer.Controls.Add($field)
@@ -400,8 +422,8 @@ try{
   if(-not $rejected -or (Request 'labStatus').recording){throw 'Corrupt policy did not fail closed'}
   [void](Request 'labPrivacy' @{exclusions=@($exeName)})
   $settings=Request 'settings';$children.Add([int]$settings.uiPid);$s=WaitWindow $settings.uiPid 'ClipboardPlugin — Settings'
-  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
-  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Privacy settings foreground unavailable'}
+  [void][IntegratedWindow]::SetForegroundWindow((SettingsWindow $s));Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne (SettingsWindow $s)){throw 'Privacy settings foreground unavailable'}
   [IntegratedWindow]::Chord(0x45,$false);Start-Sleep -Milliseconds 150
   [IntegratedWindow]::Chord(0x41,$false);[IntegratedWindow]::Tap(8)
   [Windows.Forms.SendKeys]::SendWait('notepad.exe');[IntegratedWindow]::Chord(0x53,$false)
@@ -418,7 +440,7 @@ try{
   $sw=[Diagnostics.Stopwatch]::StartNew()
   do{$recording=(Request 'labStatus').recording;if(-not $recording){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 5000)
   if($recording){throw 'UI pause failed'}
-  [void][IntegratedWindow]::PostMessage($s.MainWindowHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero)
+  [void][IntegratedWindow]::PostMessage((SettingsWindow $s),0x10,[IntPtr]::Zero,[IntPtr]::Zero)
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Privacy settings close failed'};$s.Dispose()
   Record 'actual privacy editor, explicit consent and pause' 1 'pass'
   [void](Request 'labPrivacy' @{exclusions=@($exeName)})
@@ -442,8 +464,10 @@ try{
   $u=OpenHistory 3
   function ActivateUI($proc){
    $proc.Refresh();if($proc.HasExited){throw 'UI exited early'}
-   [void][IntegratedWindow]::SetForegroundWindow($proc.MainWindowHandle);Start-Sleep -Milliseconds 150
-   if([IntegratedWindow]::GetForegroundWindow() -ne $proc.MainWindowHandle){throw 'UI foreground unavailable'}
+   $h=$proc.MainWindowHandle
+   if($h -eq [IntPtr]::Zero){$h=SettingsWindow $proc}
+   [void][IntegratedWindow]::SetForegroundWindow($h);Start-Sleep -Milliseconds 150
+   if([IntegratedWindow]::GetForegroundWindow() -ne $h){throw 'UI foreground unavailable'}
   }
   function WaitTitle($proc,[int]$count){
    $sw=[Diagnostics.Stopwatch]::StartNew()
@@ -691,7 +715,11 @@ try{
  [void](Request 'labVerify');Record 'real captures and exact media' 16 'pass'
  Sample 'on closed'
  $u=OpenHistory 16
+ # Model an explicit reopen request from the foreground synthetic caller.
+ ActivateWriter
+ if(-not [IntegratedWindow]::AllowSetForegroundWindow([uint32]$p.Id)){throw 'Synthetic caller could not grant host foreground permission'}
  $again=Request 'invoke' @{commandId='open'};if($again.uiPid -ne $u.Id){throw 'Duplicate UI'}
+ $u.Refresh();if([IntegratedWindow]::GetForegroundWindow() -ne $u.MainWindowHandle){throw 'Reopened history did not receive foreground'}
  # Minimize only the known test UI before transferring foreground to the writer.
  # A live but minimized manager must still receive the next capture.
  $u.Refresh();$historyWindow=$u.MainWindowHandle
@@ -699,7 +727,9 @@ try{
  ActivateWriter
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-WHILE-OPEN');WaitCount 17
  $u.Refresh();if($u.HasExited){throw 'History exited while minimized'}
+ if(-not [IntegratedWindow]::AllowSetForegroundWindow([uint32]$p.Id)){throw 'Synthetic caller could not grant host foreground permission after minimize'}
  $again=Request 'invoke' @{commandId='open'};if($again.uiPid -ne $u.Id){throw 'History replaced after minimized capture'}
+ $u.Refresh();if([IntegratedWindow]::GetForegroundWindow() -ne $u.MainWindowHandle){throw 'Restored history did not receive foreground'}
  $sw=[Diagnostics.Stopwatch]::StartNew()
  do{$u.Refresh();if($u.MainWindowTitle -eq 'AppShelf — Clipboard (17)'){break};Start-Sleep -Milliseconds 50}while($sw.ElapsedMilliseconds -lt 8000)
  if($u.MainWindowTitle -ne 'AppShelf — Clipboard (17)'){throw 'History did not refresh after minimized capture'}
