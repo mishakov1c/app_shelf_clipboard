@@ -255,7 +255,7 @@ fn main(){
    if GetMessageW(&mut msg,null_mut(),0,0)<=0{break;}
    if msg.message==0x0312&&msg.hwnd==dispatcher&&hotkey!=0&&msg.wparam==hotkey_id as usize{
     let modifiers=(msg.lparam as u32)&0xffff;let key=(msg.lparam as u32)>>16;
-    if modifiers==6&&key==hotkey{if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){let target=storage::restore::snapshot_target();let _=quick.show(path,session.en,2,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:false,target,recording});}}
+    if modifiers==6&&key==hotkey{if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){let target=storage::restore::snapshot_target();if storage::CANDIDATE&&target.is_some(){drop(std::mem::take(&mut quick));}let _=quick.show(path,session.en,2,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:false,target,recording});}}
     continue;
    }
    if msg.message==UI_HOTKEY&&msg.hwnd==dispatcher{

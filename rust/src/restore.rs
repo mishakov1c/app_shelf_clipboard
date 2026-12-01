@@ -1,4 +1,4 @@
-//! Lab-only clipboard restoration; no global keyboard injection.
+//! Explicit clipboard restoration and one-shot original-window paste.
 use super::{Hwnd,Part,registered,sequence,owner_pid,read_raw,ClipboardGuard,OpenClipboard,GlobalLock,GlobalUnlock,GetWindowThreadProcessId};
 use std::ptr::null_mut;
 #[link(name="user32")]extern "system"{
@@ -6,13 +6,32 @@ use std::ptr::null_mut;
  fn GetForegroundWindow()->Hwnd;fn SetForegroundWindow(h:Hwnd)->i32;
  fn GetAncestor(h:Hwnd,flags:u32)->Hwnd;fn GetClassNameW(h:Hwnd,b:*mut u16,n:i32)->i32;
  fn GetGUIThreadInfo(tid:u32,info:*mut GuiInfo)->i32;
+ fn GetAsyncKeyState(key:i32)->i16;
+ fn SendInput(count:u32,input:*const Input,size:i32)->u32;
+ fn IsWindow(h:Hwnd)->i32;
  fn SendMessageTimeoutW(h:Hwnd,m:u32,w:usize,l:isize,flags:u32,timeout:u32,result:*mut usize)->isize;
 }
 #[link(name="kernel32")]extern "system"{
  fn GlobalAlloc(flags:u32,n:usize)->Hwnd;fn GlobalFree(h:Hwnd)->Hwnd;
+ fn OpenProcess(access:u32,inherit:i32,pid:u32)->Hwnd;
+ fn GetProcessTimes(h:Hwnd,creation:*mut u64,exit:*mut u64,kernel:*mut u64,user:*mut u64)->i32;
+ fn CloseHandle(h:Hwnd)->i32;
 }
 #[repr(C)]struct Rect{left:i32,top:i32,right:i32,bottom:i32}
 #[repr(C)]struct GuiInfo{size:u32,flags:u32,active:Hwnd,focus:Hwnd,capture:Hwnd,menu:Hwnd,move_size:Hwnd,caret:Hwnd,rect:Rect}
+// INPUT includes the full native union, not just KEYBDINPUT.
+#[repr(C)]#[derive(Clone,Copy)]struct KeyInput{vk:u16,scan:u16,flags:u32,time:u32,extra:usize}
+#[repr(C)]#[derive(Clone,Copy)]struct MouseInput{x:i32,y:i32,data:u32,flags:u32,time:u32,extra:usize}
+#[repr(C)]union InputData{key:KeyInput,mouse:MouseInput}
+#[repr(C)]struct Input{kind:u32,data:InputData}
+fn key_input(vk:u16,up:bool)->Input{Input{kind:1,data:InputData{key:KeyInput{vk,scan:0,flags:if up{2}else{0},time:0,extra:0}}}}
+fn modifiers_up()->bool{[0x10,0x11,0x12,0x5b,0x5c,0x0d,0x56].iter().all(|&k|(unsafe{GetAsyncKeyState(k)})>=0)}
+fn process_birth(pid:u32)->Option<u64>{unsafe{
+ let h=OpenProcess(0x1000,0,pid);if h.is_null(){return None;}
+ let (mut created,mut exit,mut kernel,mut user)=(0u64,0u64,0u64,0u64);
+ let ok=GetProcessTimes(h,&mut created,&mut exit,&mut kernel,&mut user);CloseHandle(h);
+ (ok!=0).then_some(created)
+}}
 struct Memory(Hwnd);
 impl Drop for Memory{fn drop(&mut self){if !self.0.is_null(){unsafe{GlobalFree(self.0);}}}}
 fn file_blob(data:&[u8])->Option<Vec<u8>>{
@@ -92,21 +111,78 @@ fn validate_target(target:usize,writer:u32)->Result<(),String>{unsafe{
  Ok(())
 }}
 #[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
-pub struct PasteTarget{root:usize,field:usize,thread:u32,writer:u32,seq:u32,at:i64}
+pub struct PasteTarget{root:usize,field:usize,thread:u32,writer:u32,seq:u32,at:i64,birth:u64}
 pub fn snapshot_target()->Option<PasteTarget>{unsafe{
- if super::CANDIDATE{return None;}let writer=test_owner()?;let root=GetForegroundWindow();let mut owner=0;let tid=GetWindowThreadProcessId(root,&mut owner);
- if root.is_null()||owner!=writer||tid==0{return None;}
+ let root=GetForegroundWindow();let mut owner=0;let tid=GetWindowThreadProcessId(root,&mut owner);
+ if root.is_null()||owner==0||tid==0{return None;}
+ if !super::CANDIDATE||super::lab_allowed(){if test_owner()!=Some(owner){return None;}}
+ if super::CANDIDATE{
+  let name=super::privacy::executable(owner)?;
+  if matches!(name.as_str(),"clipboard_integrated_ui.exe"|"clipboard_integrated_host.exe"){return None;}
+ }
  let mut info:GuiInfo=std::mem::zeroed();info.size=std::mem::size_of::<GuiInfo>() as u32;
- if GetGUIThreadInfo(tid,&mut info)==0{return None;}
- let field=info.focus as usize;validate_target(field,writer).ok()?;
- Some(PasteTarget{root:root as usize,field,thread:tid,writer,seq:sequence(),at:super::storage::now_ms()})
+ if GetGUIThreadInfo(tid,&mut info)==0||info.focus.is_null()||info.active!=root||info.flags&0x1e!=0{return None;}
+ let field=info.focus as usize;
+ if !super::CANDIDATE{validate_target(field,owner).ok()?;}
+ let target=PasteTarget{root:root as usize,field,thread:tid,writer:owner,seq:sequence(),at:super::storage::now_ms(),birth:process_birth(owner)?};
+ identity_valid(&target).then_some(target)
 }}
-fn snapshot_valid(t:&PasteTarget)->bool{unsafe{
+fn identity_valid(t:&PasteTarget)->bool{unsafe{
  let mut p=0;let tid=GetWindowThreadProcessId(t.field as Hwnd,&mut p);
- test_owner()==Some(t.writer)&&p==t.writer&&tid!=0&&tid==t.thread&&
- GetAncestor(t.field as Hwnd,2) as usize==t.root&&pid(t.root as Hwnd)==t.writer&&
- (0..=60_000).contains(&super::storage::now_ms().saturating_sub(t.at))&&sequence()==t.seq&&eligible_owner(t.writer)
+ let root=t.root as Hwnd;let field=t.field as Hwnd;
+ (super::CANDIDATE&&!super::lab_allowed()||test_owner()==Some(t.writer))&&
+ IsWindow(root)!=0&&IsWindow(field)!=0&&p==t.writer&&tid!=0&&tid==t.thread&&
+ GetAncestor(field,2)==root&&pid(root)==t.writer&&
+ process_birth(t.writer)==Some(t.birth)&&
+ (0..=60_000).contains(&super::storage::now_ms().saturating_sub(t.at))
 }}
+fn snapshot_valid(t:&PasteTarget)->bool{
+ identity_valid(t)&&sequence()==t.seq&&eligible_owner(t.writer)
+}
+fn focused_target(t:&PasteTarget)->bool{unsafe{
+ if GetForegroundWindow() as usize!=t.root||!identity_valid(t){return false;}
+ let mut info:GuiInfo=std::mem::zeroed();info.size=std::mem::size_of::<GuiInfo>() as u32;
+ GetGUIThreadInfo(t.thread,&mut info)!=0&&info.active as usize==t.root&&info.focus as usize==t.field&&info.flags&0x1e==0
+}}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]pub enum PasteResult{Sent,Copied}
+/// Only explicit user selection in our foreground quick window invokes paste.
+/// Never substitute a different target. Failed activation/dispatch is copy-only.
+/// SendInput targets foreground, so Windows cannot offer atomic focus+input.
+pub fn paste_candidate(parts:&[Part],plain:bool,target:Option<PasteTarget>)->Result<PasteResult,String>{
+ if !super::CANDIDATE{return Err("Production paste unavailable".into());}
+ let quick=unsafe{GetForegroundWindow()};
+ if quick.is_null()||pid(quick)!=std::process::id(){return Err("Quick window not foreground".into());}
+ let safe=target.filter(snapshot_valid);
+ let seq=restore(parts,plain,quick as usize)?;
+ let Some(target)=safe else{return Ok(PasteResult::Copied);};
+ let until=std::time::Instant::now()+std::time::Duration::from_millis(400);
+ while !modifiers_up(){
+  if unsafe{GetForegroundWindow()}!=quick||std::time::Instant::now()>=until{return Ok(PasteResult::Copied);}
+  std::thread::sleep(std::time::Duration::from_millis(10));
+ }
+ if unsafe{GetForegroundWindow()}!=quick||sequence()!=seq||owner_pid()!=std::process::id()||!identity_valid(&target){return Ok(PasteResult::Copied);}
+ if unsafe{SetForegroundWindow(target.root as Hwnd)}==0{return Ok(PasteResult::Copied);}
+ let until=std::time::Instant::now()+std::time::Duration::from_millis(500);
+ loop{
+  let foreground=unsafe{GetForegroundWindow()};
+  if (foreground!=quick&&foreground as usize!=target.root)||!identity_valid(&target)||sequence()!=seq||owner_pid()!=std::process::id(){return Ok(PasteResult::Copied);}
+  if focused_target(&target){break;}
+  if std::time::Instant::now()>=until{return Ok(PasteResult::Copied);}
+  std::thread::sleep(std::time::Duration::from_millis(10));
+ }
+ // No forced focus, AttachThreadInput, elevation or UIPI bypass.
+ if !modifiers_up()||!focused_target(&target)||sequence()!=seq||owner_pid()!=std::process::id(){return Ok(PasteResult::Copied);}
+ let inputs=[key_input(0x11,false),key_input(0x56,false),key_input(0x56,true),key_input(0x11,true)];
+ let sent=unsafe{SendInput(inputs.len() as u32,inputs.as_ptr(),std::mem::size_of::<Input>() as i32)};
+ // Do not retry automatically; partial delivery may have already pasted.
+ if sent==4{Ok(PasteResult::Sent)}else{
+  if sent>0{
+   let releases=[key_input(0x56,true),key_input(0x11,true)];
+   unsafe{SendInput(2,releases.as_ptr(),std::mem::size_of::<Input>() as i32);}
+  }
+  Ok(PasteResult::Copied)
+ }
+}
 pub fn quick_paste(parts:&[Part],plain:bool,target:PasteTarget)->Result<(),String>{
  let quick=unsafe{GetForegroundWindow()};
  if quick.is_null()||pid(quick)!=std::process::id()||!snapshot_valid(&target){return Err("Original test target or clipboard changed".into());}
@@ -146,6 +222,7 @@ pub fn verify(parts:&[Part],plain:bool,window:usize)->Result<(),String>{
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn native_input_layout(){assert_eq!(std::mem::size_of::<Input>(),if usize::BITS==64{40}else{28});assert_eq!(std::mem::align_of::<Input>(),std::mem::align_of::<usize>());}
  #[test]fn edit_class_case_insensitive(){
   for name in ["Edit","EDIT","WindowsForms10.Edit.app.0.188b818_r3_ad1","WindowsForms10.EDIT.app.0.123"]{assert!(edit_class(name));}
   for name in ["","RichEdit","WindowsForms10.Button.app.0.123","WindowsForms10.EditFake.app.0.123","WindowsForms10.Edit","WindowsForms10.Édit.app.0.123"]{assert!(!edit_class(name));}

@@ -324,6 +324,31 @@ try{
   [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AUTO-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 4;CloseUI $u
+  # Actual package keyboard paste: isolated test writer only.
+  $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Settings'
+  [void][IntegratedWindow]::SetForegroundWindow($s.MainWindowHandle);Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $s.MainWindowHandle){throw 'Candidate hotkey settings not foreground'}
+  [IntegratedWindow]::Chord(0x34,$false);Start-Sleep -Milliseconds 2300
+  if((Get-Content -Raw (Join-Path $root 'hotkey.json')|ConvertFrom-Json) -ne 0x4A){throw 'Candidate quick shortcut configuration failed'}
+  $field=[Windows.Forms.TextBox]::new();$field.Multiline=$true;$field.Dock='Fill';$writer.Controls.Add($field)
+  $writer.Show();ActivateWriter;[void]$field.Focus();[Windows.Forms.Application]::DoEvents()
+  if([IntegratedWindow]::GetForegroundWindow() -ne $writer.Handle -or [IntegratedWindow]::GetFocus() -ne $field.Handle){throw 'Candidate original field not focused'}
+  [IntegratedWindow]::Chord(0x4A,$true)
+  $q=$null;$sw=[Diagnostics.Stopwatch]::StartNew()
+  do{
+   [Windows.Forms.Application]::DoEvents()
+   $q=Get-Process -Name clipboard_integrated_ui -ErrorAction SilentlyContinue|Where-Object {$_.MainWindowTitle -eq 'Clipboard — Quick access'}|Select-Object -First 1
+   if($q){break};Start-Sleep -Milliseconds 50
+  }while($sw.ElapsedMilliseconds -lt 8000)
+  if(-not $q){throw 'Candidate hotkey quick window missing'}
+  $children.Add([int]$q.Id);[void][IntegratedWindow]::SetForegroundWindow($q.MainWindowHandle);Start-Sleep -Milliseconds 150
+  if([IntegratedWindow]::GetForegroundWindow() -ne $q.MainWindowHandle){throw 'Candidate quick not foreground'}
+  [IntegratedWindow]::Tap(0x0D)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  do{[Windows.Forms.Application]::DoEvents();$q.Refresh();if($q.HasExited -and $field.Text -eq 'APPSHELF-LAB-AUTO-RESTART'){break};Start-Sleep -Milliseconds 25}while($sw.ElapsedMilliseconds -lt 8000)
+  if(-not $q.HasExited -or $field.Text -ne 'APPSHELF-LAB-AUTO-RESTART'){throw 'Candidate Enter paste or close failed'}
+  $q.Dispose();$u=OpenHistory 4;CloseUI $u
+  Record 'production quick Enter paste, original field, no duplicate, closes' 1 'pass'
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate auto restart shutdown failed'}
   Record 'candidate auto start, foreground PNG, indicator, durable pause/resume, auto restart' 1 'pass'
   return
