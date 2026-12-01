@@ -48,23 +48,26 @@ fn pick_style(t:&Theme,status:iced::widget::pick_list::Status)->iced::widget::pi
 }
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
-struct App{panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
+struct App{viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
-#[derive(Debug,Clone)]enum Message{QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
+#[derive(Debug,Clone)]enum Message{ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,ConfirmEnter,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
   let path=PathBuf::from(std::env::var_os("APPSHELF_ICED_LAB_DB").expect("parent path"));
-  Self::with_path(path,args.iter().any(|s|s=="--en"),args.iter().any(|s|s=="--settings"),args.iter().any(|s|s=="--quick"))
+  let viewer=args.iter().any(|s|s=="--viewer");let mut a=Self::with_mode(path,args.iter().any(|s|s=="--en"),args.iter().any(|s|s=="--settings"),args.iter().any(|s|s=="--quick"),viewer);
+  if viewer{a.viewer_key=std::env::var("APPSHELF_VIEWER_KEY").ok().and_then(|v|serde_json::from_str(&v).ok());let format=std::env::var("APPSHELF_VIEWER_FORMAT").ok().filter(|v|matches!(v.as_str(),"png"|"dib"|"dibv5"));if let Some(format)=format{a.choose(format);}if a.preview.is_none(){a.error=a.t("Изображение недоступно","Image unavailable").into();}}
+  a
  }
- fn with_path(path:PathBuf,en:bool,settings:bool,quick:bool)->Self{
-  let prefs=preferences(&path,settings,quick);
+ #[cfg(test)]fn with_path(path:PathBuf,en:bool,settings:bool,quick:bool)->Self{Self::with_mode(path,en,settings,quick,false)}
+ fn with_mode(path:PathBuf,en:bool,settings:bool,quick:bool,viewer:bool)->Self{
+  let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
   let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
-  let mut a=Self{panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
-  a.check_revision();a.reload();a
+  let mut a=Self{viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
+  a.check_revision();if !viewer{a.reload();}a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
- fn title(&self)->String{if self.settings{self.t("ClipboardPlugin — Настройки","ClipboardPlugin — Settings").into()}else if self.quick{self.t("Буфер обмена — Быстрый доступ","Clipboard — Quick access").into()}else{format!("{} ({})",self.t("AppShelf — Буфер обмена","AppShelf — Clipboard"),self.rows.len())}}
+ fn title(&self)->String{if self.viewer{self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer").into()}else if self.settings{self.t("ClipboardPlugin — Настройки","ClipboardPlugin — Settings").into()}else if self.quick{self.t("Буфер обмена — Быстрый доступ","Clipboard — Quick access").into()}else{format!("{} ({})",self.t("AppShelf — Буфер обмена","AppShelf — Clipboard"),self.rows.len())}}
  fn pages(&self)->usize{self.rows.len().div_ceil(PAGE).max(1)}
  fn range(&self)->std::ops::Range<usize>{let from=(self.page*PAGE).min(self.rows.len());from..(from+PAGE).min(self.rows.len())}
  fn check_revision(&mut self)->bool{
@@ -77,7 +80,7 @@ impl App{
   if let Some(index)=key.and_then(|k|self.rows.iter().position(|r|r.key==k)){self.page=index/PAGE;self.load_page();self.select(Some(self.rows[index].id));if let Some(f)=chosen.filter(|f|self.formats.contains(f)){self.choose(f);}}
  }
  fn persist(&mut self){
-  if !self.dirty{return;}
+  if self.viewer||!self.dirty{return;}
   // Resizing a passive, empty window must not create a data directory.
   if !self.path.parent().is_some_and(|p|p.exists()){return;}
   self.prefs.dark=true;self.prefs.preview=self.show_preview;
@@ -173,7 +176,7 @@ impl App{
   self.select(self.rows.get(self.page*PAGE).map(|r|r.id));
  }
  fn select(&mut self,id:Option<i64>){
-  self.context=None;self.selected=id;self.detail=None;self.preview=None;self.formats.clear();self.chosen=None;self.confirm=None;
+  self.image_click=None;self.context=None;self.selected=id;self.detail=None;self.preview=None;self.formats.clear();self.chosen=None;self.confirm=None;
   if self.quick||!self.show_preview{return;}
   if let Some(key)=self.selected_key(){
    match Store::readonly(&self.path).and_then(|s|s.ok_or("no database".into())).and_then(|s|s.part_names(&key)){
@@ -182,7 +185,7 @@ impl App{
    }
   }
  }
- fn selected_key(&self)->Option<[u8;32]>{self.selected.and_then(|id|self.rows.iter().find(|r|r.id==id).map(|r|r.key))}
+ fn selected_key(&self)->Option<[u8;32]>{if self.viewer{return self.viewer_key;}self.selected.and_then(|id|self.rows.iter().find(|r|r.id==id).map(|r|r.key))}
  fn choose(&mut self,format:String){
   self.detail=None;self.preview=None;
   if let Some(key)=self.selected_key(){
@@ -192,8 +195,54 @@ impl App{
    }
   }
  }
+ fn close_viewer_child(&mut self){
+  if let Some(mut child)=self.viewer_child.take(){
+   drop(child.stdin.take());
+   let until=std::time::Instant::now()+Duration::from_millis(200);
+   while std::time::Instant::now()<until{if matches!(child.try_wait(),Ok(Some(_))){return;}std::thread::sleep(Duration::from_millis(10));}
+   let _=child.kill();let _=child.wait();
+  }
+ }
+ fn open_viewer(&mut self){
+  if self.viewer||self.quick||self.settings||self.preview.is_none(){return;}
+  let Some(key)=self.selected_key()else{return;};let Some(format)=self.chosen.clone()else{return;};
+  self.close_viewer_child();
+  let result=(||->Result<std::process::Child,String>{
+   use std::os::windows::process::CommandExt;
+   let exe=std::env::current_exe().map_err(|_|"Viewer executable")?;
+   let mut cmd=std::process::Command::new(exe);
+   cmd.arg("--viewer").arg(if self.en{"--en"}else{"--ru"}).env("APPSHELF_ICED_LAB_DB",&self.path)
+    .env("APPSHELF_VIEWER_KEY",serde_json::to_string(&key).map_err(|_|"Viewer key")?).env("APPSHELF_VIEWER_FORMAT",format)
+    .env_remove("APPSHELF_LAB_HOTKEY_UI").env_remove("APPSHELF_LAB_PASTE_TARGET").env_remove("APPSHELF_UI_MANAGER")
+    .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::inherit()).creation_flags(0x08000000);
+   cmd.spawn().map_err(|_|"Cannot start image viewer".into())
+  })();
+  match result{Ok(child)=>self.viewer_child=Some(child),Err(e)=>self.error=e}
+ }
+ fn fit_scale(&self,w:u32,h:u32)->f32{
+  ((self.prefs.width-32.0).max(1.0)/w as f32).min((self.prefs.height-100.0).max(1.0)/h as f32).min(1.0)
+ }
+ fn zoom_limit(w:u32,h:u32)->f32{
+  (16_384.0/(w.max(h) as f32)).min((32_000_000.0/(w as f32*h as f32)).sqrt()).min(8.0).max(1.0)
+ }
+ fn zoom_by(&mut self,factor:f32){
+  if !self.viewer{return;}
+  if let Some((w,h))=self.detail.as_ref().and_then(|d|d.image_size){
+   let current=self.zoom.unwrap_or_else(||self.fit_scale(w,h));
+   self.zoom=Some((current*factor).clamp(0.01,Self::zoom_limit(w,h)));self.pan=false;
+  }
+ }
  fn update(&mut self,m:Message)->Task<Message>{
   match m{
+   Message::ImageClick=>{let now=std::time::Instant::now();if self.image_click.is_some_and(|t|now.duration_since(t)<=Duration::from_millis(450)){self.image_click=None;self.open_viewer();}else{self.image_click=Some(now);}},
+   Message::OpenViewer=>self.open_viewer(),
+   Message::ZoomFit=>{if self.viewer{self.zoom=None;self.pan=false;}},
+   Message::Zoom100=>{if self.viewer{self.zoom=Some(1.0);self.pan=false;}},
+   Message::ZoomStep(f)=>self.zoom_by(f),
+   Message::PanStart=>{if self.viewer&&self.zoom.is_some(){self.pan=true;}},
+   Message::PanEnd=>self.pan=false,
+   Message::Viewport(v)=>{if self.viewer{self.pan_offset=v.absolute_offset();self.pan_max=scrollable::AbsoluteOffset{x:(v.content_bounds().width-v.bounds().width).max(0.0),y:(v.content_bounds().height-v.bounds().height).max(0.0)};}},
+   Message::Cursor(p)=>{if self.viewer{let old=self.cursor.replace(p);if self.pan{if let Some(old)=old{self.pan_offset=scrollable::AbsoluteOffset{x:(self.pan_offset.x+old.x-p.x).clamp(0.0,self.pan_max.x),y:(self.pan_offset.y+old.y-p.y).clamp(0.0,self.pan_max.y)};return scrollable::scroll_to(scrollable::Id::new("image-pan"),self.pan_offset);}}}},
    Message::QuickClick(id)=>{if self.quick{let now=std::time::Instant::now();let double=self.last_click.is_some_and(|(previous,at)|previous==id&&now.duration_since(at)<=Duration::from_millis(450));self.select(Some(id));self.last_click=if double{None}else{Some((id,now))};if double{return self.update(Message::Paste(false));}}},
    Message::QuickCopy=>{if self.quick{self.error.clear();self.copy(false);if self.error.is_empty(){self.target=None;}}},
    Message::QuickMove(d)=>{if self.quick{return self.update(Message::Move(d));}},
@@ -207,7 +256,7 @@ impl App{
    Message::Ask(c)=>{self.context=None;self.confirm=Some(c)},Message::Cancel=>self.confirm=None,
    Message::Apply=>{if let Some(c)=self.confirm.take(){match c{Confirm::Delete(k)=>self.modify(k,2,false),Confirm::Clear(all)=>self.modify([0;32],if all{4}else{3},false)}}},
    Message::Format(f)=>self.choose(f),Message::TogglePreview=>{self.show_preview=!self.show_preview;self.dirty=true;self.persist();self.load_page();},
-   Message::Tick=>{self.persist();if self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}self.read_hotkey_reply();},
+   Message::Tick=>{if self.viewer{if self.check_revision(){if let Some(key)=self.viewer_key{if self.watch.as_ref().is_none_or(|s|s.part_names(&key).is_err()){return iced::window::get_latest().and_then(iced::window::close);}}}return Task::none();}if self.viewer_child.as_mut().is_some_and(|c|matches!(c.try_wait(),Ok(Some(_)))){self.viewer_child=None;}self.persist();if self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}self.read_hotkey_reply();},
    Message::Resized(s)=>{if (340.0..=2400.0).contains(&s.width)&&(300.0..=1600.0).contains(&s.height)&&(self.prefs.width!=s.width||self.prefs.height!=s.height){self.prefs.width=s.width;self.prefs.height=s.height;self.dirty=true;}},
    Message::Move(d)=>{if !self.settings&&self.confirm.is_none()&&!self.rows.is_empty(){let i=self.selected.and_then(|id|self.rows.iter().position(|r|r.id==id)).unwrap_or(0);let next=(i as i32+d).clamp(0,self.rows.len() as i32-1) as usize;if next/PAGE!=self.page{self.page=next/PAGE;self.load_page();}self.select(Some(self.rows[next].id));}},
    Message::FocusSearch=>{if !self.settings{return iced::widget::text_input::focus(search_id());}},
@@ -226,7 +275,7 @@ impl App{
    Message::FocusExclusions=>{if self.settings&&self.hotkey.is_some(){return iced::widget::text_input::focus(exclusions_id());}},
    Message::Copy(plain)=>{self.context=None;self.copy(plain)},Message::Export=>{self.context=None;self.export()},Message::Hotkey(key)=>self.set_hotkey(key),
    Message::Paste(plain)=>{if self.quick&&self.paste(plain){self.persist();return iced::window::get_latest().and_then(iced::window::close);}},
-   Message::Close=>{self.persist();return iced::window::get_latest().and_then(iced::window::close);},
+   Message::Close=>{self.close_viewer_child();self.persist();return iced::window::get_latest().and_then(iced::window::close);},
   }
   Task::none()
  }
@@ -251,7 +300,24 @@ impl App{
  }
  fn theme(&self)->Theme{app_theme()}
  fn kind<'a>(&self,k:&'a str)->&'a str{match k{"text"=>self.t("Текст","Text"),"image"=>self.t("Изображение","Image"),"files"=>self.t("Файлы","Files"),_=>k}}
+ fn viewer_view(&self)->Element<'_,Message>{
+  let dimensions=self.detail.as_ref().and_then(|d|d.image_size);
+  let zoom_text=match (self.zoom,dimensions){(Some(scale),_)=>format!("{:.0}%",scale*100.0),(None,_)=>self.t("По размеру окна","Fit to window").into()};
+  let header=row![button(self.t("По окну","Fit")).on_press(Message::ZoomFit).style(if self.zoom.is_none(){selected_button}else{normal_button}),button("100%").on_press(Message::Zoom100),icon_button("−",self.t("Уменьшить","Zoom out"),Message::ZoomStep(0.8)),icon_button("+",self.t("Увеличить","Zoom in"),Message::ZoomStep(1.25)),text(zoom_text).size(13).width(Length::Fill),button(self.t("Сохранить PNG","Save PNG")).on_press_maybe(self.preview.as_ref().map(|_|Message::Export)),icon_button("×",self.t("Закрыть","Close"),Message::Close)].spacing(6).align_y(iced::Alignment::Center);
+  let content:Element<'_,Message>=if let (Some(handle),Some((w,h)))=(&self.preview,dimensions){
+   let wheel=|delta|{let y=match delta{iced::mouse::ScrollDelta::Lines{y,..}=>y,iced::mouse::ScrollDelta::Pixels{y,..}=>y};Message::ZoomStep(if y>0.0{1.15}else if y<0.0{1.0/1.15}else{1.0})};
+   if let Some(scale)=self.zoom{
+    let area=iced::widget::mouse_area(image(handle.clone()).width((w as f32*scale).max(1.0)).height((h as f32*scale).max(1.0))).on_press(Message::PanStart).on_release(Message::PanEnd).on_scroll(wheel);
+    scrollable(area).direction(scrollable::Direction::Both{vertical:scrollable::Scrollbar::new(),horizontal:scrollable::Scrollbar::new()}).id(scrollable::Id::new("image-pan")).on_scroll(Message::Viewport).width(Length::Fill).height(Length::Fill).into()
+   }else{iced::widget::mouse_area(image(handle.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Contain)).on_scroll(wheel).into()}
+  }else{container(text(self.t("Изображение недоступно","Image unavailable"))).width(Length::Fill).height(Length::Fill).into()};
+  let meta=dimensions.map(|(w,h)|format!("{} · {} × {}",self.chosen.as_deref().unwrap_or("").to_uppercase(),w,h)).unwrap_or_default();
+  let mut body=column![header,container(content).width(Length::Fill).height(Length::Fill).style(panel_style),row![text(meta).size(12).width(Length::Fill),text(self.t("Колесо — масштаб · перетаскивание — перемещение · Esc — закрыть","Wheel zoom · drag to pan · Esc close")).size(11)]].spacing(8);
+  if !self.notice.is_empty(){body=body.push(text(&self.notice).size(12));}if !self.error.is_empty(){body=body.push(text(&self.error).size(12));}
+  container(body).padding(12).width(Length::Fill).height(Length::Fill).into()
+ }
  fn view(&self)->Element<'_,Message>{
+  if self.viewer{return self.viewer_view();}
   let refresh=button(self.t("Обновить","Refresh")).on_press(Message::Refresh);
   if self.settings{
    let names=[self.t("Отключено","Disabled"),"Ctrl+Shift+V","Ctrl+Shift+B","Ctrl+Shift+J","Ctrl+Shift+H"];
@@ -343,7 +409,8 @@ impl App{
   }else{preview=preview.push(text(self.t("Предпросмотр","Preview")).size(17));}
   if self.formats.len()>1{preview=preview.push(iced::widget::pick_list(self.formats.clone(),self.chosen.clone(),Message::Format).style(pick_style));}
   if let Some(handle)=&self.preview{
-   preview=preview.push(container(image(handle.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Contain)).width(Length::Fill).height(Length::Fill));
+   preview=preview.push(iced::widget::mouse_area(container(image(handle.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Contain)).width(Length::Fill).height(Length::Fill)).on_press(Message::ImageClick));
+   preview=preview.push(button(self.t("Открыть изображение","Open image")).on_press(Message::OpenViewer).padding([3,8]));
    if let Some((w,h))=self.detail.as_ref().and_then(|d|d.image_size){preview=preview.push(text(format!("{} · {} × {}",self.chosen.as_deref().unwrap_or("").to_uppercase(),w,h)).size(11));}
   }else if let Some(d)=&self.detail{
    preview=preview.push(scrollable(text(if d.body.is_empty(){self.t("Предпросмотр недоступен","Preview unavailable")}else{&d.body}).size(15)).height(Length::Fill));
@@ -404,7 +471,7 @@ fn main()->iced::Result{
    let tag=u32::from_le_bytes(b[..4].try_into().unwrap());let key=u32::from_le_bytes(b[4..].try_into().unwrap());let diagnostic=if tag==6{if key==0||key>4096{break;}let mut bytes=vec![0;key as usize];if input.read_exact(&mut bytes).is_err(){break;}serde_json::from_slice::<DiagnosticReply>(&bytes).ok()}else{None};if tx.send((tag,key,diagnostic)).is_err(){break;}
   }std::process::exit(0);});
  }else{std::thread::spawn(||{let mut input=std::io::stdin().lock();let mut b=[0u8;1];let _=input.read(&mut b);std::process::exit(0);});}
- let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let prefs=preferences(&path,settings,quick);
+ let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let viewer=std::env::args().any(|s|s=="--viewer");let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
  iced::application(App::title,App::update,App::view).theme(App::theme)
   .window(iced::window::Settings{size:iced::Size::new(prefs.width,prefs.height),icon:clipboard_icon(),..Default::default()})
   .subscription(|_|iced::Subscription::batch([
@@ -412,6 +479,7 @@ fn main()->iced::Result{
    iced::window::resize_events().map(|(_,s)|Message::Resized(s)),
    iced::event::listen_with(|event,status,_|{
     use iced::keyboard::{Key,key::Named,Event};
+    match &event{iced::Event::Mouse(iced::mouse::Event::CursorMoved{position})=>return Some(Message::Cursor(*position)),iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))=>return Some(Message::PanEnd),_=>{}}
     let iced::Event::Keyboard(Event::KeyPressed{key,modifiers,..})=event else{return None;};
     match key{
      Key::Named(Named::Enter) if modifiers.control()=>Some(Message::Paste(modifiers.shift())),
@@ -444,6 +512,7 @@ fn main()->iced::Result{
   let path=PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap()).join(format!("manager-tests-{}-{}",std::process::id(),now_ms())).join("lab-history.sqlite");
   std::fs::create_dir_all(path.parent().unwrap()).unwrap();let db=Db::open(&path,Limits::default()).unwrap();(path,db)
  }
+ #[test]fn image_zoom_bounds(){assert_eq!(App::zoom_limit(16384,512),1.0);assert!(App::zoom_limit(100,100)<=8.0);}
  #[test]fn manager_actions_and_preferences(){
   let (path,mut db)=fixture();let now=now_ms();
   for (i,v) in ["alpha","beta","https://example.invalid/test"].iter().enumerate(){assert!(db.save(&clip(v),now+i as i64).unwrap());}
