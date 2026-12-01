@@ -28,3 +28,5 @@
 - [ ] Separate image viewer: fit/100%, wheel zoom, pan, explicit export, Esc and double click.
 - [ ] Quick access: safe original-target paste, Enter, Shift+Enter plain, Ctrl+C copy, double click, arrows even while search is focused, close after paste, fallback copy if target inaccessible; no unsafe input on focus change. Retain existing lab-only regression, add isolated real-package tests.
 - [ ] Show live recording status and settings access in manager, verify both locales and 0.4.1 upgrade. Publish only after all agreed functionality and CI acceptance.
+
+Implementation branch: manager native-resolution preview, compact actions and contextual row menu, persisted divider, image viewer, original-target quick paste and keyboard navigation, manager recording state/settings access. All remain pending integrated Windows CI and manual acceptance. The context actions appear beneath the selected row, not in a floating native popup. No main/release changes until acceptance.

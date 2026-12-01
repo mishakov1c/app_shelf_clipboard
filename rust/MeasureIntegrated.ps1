@@ -279,7 +279,7 @@ try{
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
  if($CandidateOnly){
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.1';locale='en-US';dataDirectory=$root})
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.0';locale='en-US';dataDirectory=$root})
   [void](Request 'startBackground')
   $db=Join-Path $root 'history.sqlite'
   if(-not(Test-Path $db)){throw 'Enabled candidate did not start recording'}
@@ -307,7 +307,7 @@ try{
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.0';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 2;CloseUI $u
   if((Request 'getWidgets').widgets[0].elements[0].label -notmatch 'Paused'){throw 'Pause lost on restart'}
@@ -321,7 +321,7 @@ try{
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate restart shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.4.1';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.0';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AUTO-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 4;CloseUI $u
   # Actual package keyboard paste: isolated test writer only.

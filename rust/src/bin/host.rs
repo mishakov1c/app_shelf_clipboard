@@ -172,6 +172,7 @@ impl UiChild{
    .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).creation_flags(0x08000000);
   if mode==2{if let Some(t)=ctx.target{cmd.env("APPSHELF_LAB_PASTE_TARGET",serde_json::to_string(&t).map_err(|_|"Target encoding")?);}}
   if mode==1&&ctx.settings_enabled{cmd.env("APPSHELF_LAB_HOTKEY_UI",ctx.hotkey.to_string()).env("APPSHELF_LAB_RECORDING",if ctx.recording{"1"}else{"0"}).stdout(Stdio::piped());}
+  if mode==0&&ctx.settings_enabled{cmd.env("APPSHELF_UI_MANAGER","1").env("APPSHELF_LAB_RECORDING",if ctx.recording{"1"}else{"0"}).stdout(Stdio::piped());}
   let mut child=cmd.spawn().map_err(|_|"UI spawn")?;let pid=child.id();
   if let Some(mut out)=child.stdout.take(){
    let tx=ctx.tx.clone();let dispatcher=ctx.dispatcher;
@@ -260,7 +261,14 @@ fn main(){
    }
    if msg.message==UI_HOTKEY&&msg.hwnd==dispatcher{
     if let Ok((pid,key,names))=ui_rx.try_recv(){
-     if controls&&session.started&&settings.pid().ok()==Some(pid){
+     if controls&&session.started&&history.pid().ok()==Some(pid){
+      if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){
+       if key==0x106{
+        let ok=settings.show(path,session.en,1,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,settings_enabled:true,target:None,recording}).is_ok();
+        history.reply(8,ok as u32);
+       }else if key==0x107{history.reply(7,(recording as u32)|((capture_error as u32)<<1));}
+      }
+     }else if controls&&session.started&&settings.pid().ok()==Some(pid){
       if let Some(path)=session.path.as_ref().filter(|p|lab_path(p)){
        if key==0x104{settings.diagnostics_reply(&diagnostics,recording,capture_error);}
        else if key==0x105{diagnostics=Default::default();settings.diagnostics_reply(&diagnostics,recording,capture_error);}

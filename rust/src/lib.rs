@@ -9,7 +9,7 @@ pub mod diagnostics;
 use diagnostics::Outcome;
 pub const CANDIDATE:bool=cfg!(feature="candidate");
 pub const CANDIDATE_ID:&str="mishakov1c.clipboard";
-pub const CANDIDATE_VERSION:&str="0.4.1";
+pub const CANDIDATE_VERSION:&str="0.5.0";
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
 #[link(name="user32")] extern "system" {
