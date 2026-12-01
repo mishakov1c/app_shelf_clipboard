@@ -3,6 +3,26 @@
   "repository": "mishakov1c/app_shelf_clipboard",
   "releases": [
     {
+      "tag_name": "v0.5.5",
+      "body": "# ClipboardPlugin 0.5.5 — Pre-release\r\n\r\n## Русский\r\n\r\n- Исправлена причина отказа RDP, выявленная пользователем в 0.5.4: одновременно CanIncludeInClipboardHistory=0 и CanUploadToCloudClipboard=0. Для уже подтверждённых системных rdpclip.exe/mstsc.exe в текущем сеансе оба явных DWORD-запрета допускают локальную историю. Облачной передачи нет.\r\n- Остальные маркеры приватности, исключения приложений, неизвестный владелец, повреждённые и недоступные значения по-прежнему блокируют запись. Происхождение флагов на удалённой стороне неразличимо; не записывайте конфиденциальные данные.\r\n- Принятые пользователем ширина предпросмотра, перенос строк и выбор шрифта не менялись. Формат данных и ID прежние. Установить поверх 0.5.4, затем включить плагин.\r\n- Регрессия двух нулей и матрица маркеров добавлены. Реальная проверка RDP после выпуска ещё нужна. Длительные замеры ресурсов отложены пользователем.\r\n\r\n## English\r\n\r\n- Fix the RDP case reported in 0.5.4: both history and cloud DWORD flags were explicit zero. For verified Windows system-directory rdpclip.exe/mstsc.exe in the current session only, both explicit DWORD denials now permit local history. No cloud upload.\r\n- Other privacy markers, executable exclusions, unknown owners, malformed or unreadable flags remain blocking. The remote origin of the flags is indistinguishable; do not record secrets.\r\n- Accepted preview width, wrapping and font selection are unchanged. Same plugin ID and data format; install over 0.5.4 and enable explicitly.\r\n- Added regression for the reported pair of zeros and marker-state matrix. Real RDP acceptance pending; long-running measurements deferred by the user.\r\n\nSource commit: b6488c9d025cc6176fde926225902970695c3f31\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46705355685\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.5.asplugin",
+          "size": 4645623,
+          "digest": "sha256:9f267865c2a7ae71d3481faa6d8bcd7241b04da21ac2c5903a51c0c951b32f50",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.5/ClipboardPlugin-0.5.5.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:3904f31a5cb782d72fa13e2d02563f5ddbc7d04887d98b7c3f51b854105a9074",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.5/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.5.4",
       "body": "# ClipboardPlugin 0.5.4 — Pre-release\r\n\r\n## Русский\r\n- Текстовый предпросмотр занимает доступную ширину правой панели; вертикальная прокрутка справа, длинные строки переносятся по словам или символам. В дополнительных действиях можно выбрать моноширинный либо обычный шрифт. Выбор сохраняется; данные и копирование не меняются.\r\n- Узкое исключение для системного RDP: только подтверждённые rdpclip.exe/mstsc.exe из системного каталога Windows в текущем сеансе могут пропустить DWORD CanIncludeInClipboardHistory=0. Остальные запреты, включая CanUploadToCloudClipboard=0, исключения EXE и повреждённые маркеры, сохраняются. RDP не сообщает, выставлен ли этот флаг исходным удалённым приложением или транспортом: не копируйте конфиденциальные данные при записи.\r\n- Неизвестный владелец повторно проверяется в пределах прежних пяти попыток, но не разрешается без идентификации. Диагностика различает отсутствие окна, недоступный PID и недоступный процесс; исключение RDP отмечается категориально. Без payload, PID, путей или журналов на диске.\r\n- Схема SQLite, ID, история, настройки, PNG и API v1 неизменны. Обновляйте поверх существующего пакета; включите его явно после установки.\r\n- Предварительный выпуск для ручной проверки RDP, компоновки, вставки и длительных ресурсов. Стабильный статус только после приёмки.\r\n\r\n## English\r\n- Full-width wrapping text preview, right-edge vertical scrolling and a persisted proportional/monospace font action. Stored bytes and image preview are unchanged.\r\n- A narrowly scoped history-deny DWORD exception for verified system-directory rdpclip.exe/mstsc.exe in the current session only. Cloud deny, other privacy markers, invalid flags and executable exclusions remain enforced. RDP cannot reveal whether a remote application or the transport set the history flag; avoid recording secrets.\r\n- Unknown owners get bounded retries and categorical diagnostics, never unconditional capture. No payloads, process IDs, paths or disk diagnostic logs.\r\n- Same SQLite schema, plugin ID, history, settings, PNG and API v1. Install over the existing package and explicitly enable it.\r\n- Pre-release pending real RDP, desktop and long-running resource acceptance.\r\n\nSource commit: a1264ac41683544e46417de54cea1ae7fc325451\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46697897795\n",
       "draft": false,
