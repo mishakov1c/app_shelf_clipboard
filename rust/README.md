@@ -95,6 +95,6 @@ See [release notes](RELEASE-NOTES-0.5.4.md) for the current RDP transport except
 The real RDP test of 0.5.4 showed both DWORD markers explicitly deny history/cloud. The first exception worked and the cloud flag blocked capture. For the already verified system-directory RDP transport in the same session, both explicit deny DWORDs now permit local history. No cloud upload exists; other privacy markers, malformed/unreadable values and owner/foreground exclusions remain enforced. See [release notes](RELEASE-NOTES-0.5.5.md). Real RDP acceptance passed on 02.12.2026; long-running resource acceptance deferred.
 
 
-## 0.5.6 follow-up (candidate)
+## 0.5.6 follow-up (accepted)
 
-Presentation-only tab-stop expansion (four characters), CRLF/CR to LF and advanced text shaping in the selected text preview. Original Detail.body, history parts and restore/copy remain unchanged; no schema or privacy policy changes. WordOrGlyph wrapping and persistent font selection stay enabled. Real desktop rendering acceptance remains pending.
+Presentation-only tab-stop expansion (four characters), CRLF/CR to LF and advanced text shaping in the selected text preview. Original Detail.body, history parts and restore/copy remain unchanged; no schema or privacy policy changes. WordOrGlyph wrapping and persistent font selection stay enabled. Real desktop rendering accepted by the user on 02.12.2026; extended resource measurements remain deferred.
