@@ -3,6 +3,26 @@
   "repository": "mishakov1c/app_shelf_clipboard",
   "releases": [
     {
+      "tag_name": "v0.5.6",
+      "body": "# ClipboardPlugin 0.5.6 — Pre-release\r\n\r\n## Русский\r\n- Исправление предпросмотра многострочного текста: табуляции отображаются четырёхпозиционными отступами, CRLF и CR преобразуются в LF только для отображения; включена полноценная обработка Unicode-шрифтов.\r\n- Сохраняются ширина панели, перенос длинных строк и выбор обычного/моноширинного шрифта.\r\n- Исходные данные истории, копирование и вставка, RDP и изображения не менялись.\r\n- Добавлены регрессии на код 1С с табуляциями, смешанные окончания строк, длинный текст и сохранность байтов. Визуальная проверка на рабочем ПК ещё нужна. Установить поверх 0.5.5 и явно включить плагин.\r\n\r\n## English\r\n- Display-only tab expansion to four-character stops and CRLF/CR normalization; advanced Unicode shaping for multiline text preview.\r\n- Full-width wrapping and persisted proportional/monospace font selection retained. Original history bytes, copy/paste, RDP and images unchanged.\r\n- Regression tests for Cyrillic code, tabs, mixed line endings, long lines and exact stored bytes. Real desktop rendering acceptance pending. Install over 0.5.5 and enable explicitly.\r\n\nSource commit: e538f290edc0804ee7ea4b6ad39b608c4668fe0a\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46794065983\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.6.asplugin",
+          "size": 4645417,
+          "digest": "sha256:b91da52e75f32293924a5807d7a62b9be5d2d9e37814864a3cf2efe6e8825697",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.6/ClipboardPlugin-0.5.6.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:ee3a675bf044e204340c9b72396bd8071817820e2b60e93076b87d5a8934025b",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.6/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.5.5",
       "body": "# ClipboardPlugin 0.5.5\n\n## Русский\n\n- Исправлена причина отказа RDP, выявленная пользователем в 0.5.4: одновременно CanIncludeInClipboardHistory=0 и CanUploadToCloudClipboard=0. Для уже подтверждённых системных rdpclip.exe/mstsc.exe в текущем сеансе оба явных DWORD-запрета допускают локальную историю. Облачной передачи нет.\n- Остальные маркеры приватности, исключения приложений, неизвестный владелец, повреждённые и недоступные значения по-прежнему блокируют запись. Происхождение флагов на удалённой стороне неразличимо; не записывайте конфиденциальные данные.\n- Принятые пользователем ширина предпросмотра, перенос строк и выбор шрифта не менялись. Формат данных и ID прежние. Установить поверх 0.5.4, затем включить плагин.\n- Регрессия двух нулей и матрица маркеров добавлены. Реальная проверка RDP пользователем 02.12.2026 прошла. Длительные замеры ресурсов отложены пользователем.\n\n## English\n\n- Fix the RDP case reported in 0.5.4: both history and cloud DWORD flags were explicit zero. For verified Windows system-directory rdpclip.exe/mstsc.exe in the current session only, both explicit DWORD denials now permit local history. No cloud upload.\n- Other privacy markers, executable exclusions, unknown owners, malformed or unreadable flags remain blocking. The remote origin of the flags is indistinguishable; do not record secrets.\n- Accepted preview width, wrapping and font selection are unchanged. Same plugin ID and data format; install over 0.5.4 and enable explicitly.\n- Added regression for the reported pair of zeros and marker-state matrix. Real RDP acceptance passed on 02.12.2026; long-running measurements deferred by the user.\n\nAccepted source: b6488c9d025cc6176fde926225902970695c3f31\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46705355685\n\nStable promotion: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46715807617\n",
       "draft": false,
