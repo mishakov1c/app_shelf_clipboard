@@ -7,6 +7,23 @@ static HOTKEY_RX:OnceLock<Mutex<mpsc::Receiver<(u32,u32,Option<DiagnosticReply>)
 thread_local!{static VIEWER_SELECTION:std::cell::RefCell<Option<([u8;32],String)>>=const{std::cell::RefCell::new(None)};}
 const HOTKEYS:[u32;5]=[0,0x56,0x42,0x4a,0x48];
 #[derive(Clone,serde::Serialize,serde::Deserialize)]struct Preferences{dark:bool,preview:bool,width:f32,height:f32,#[serde(default="split_default")]split:f32,#[serde(default)]monospace:bool}
+// Presentation only: keep original clipboard bytes/line endings for copying and restore.
+// Avoid passing tabs and CR to Iced's glyph layout. Tab stops are every four characters.
+fn preview_text(body:&str)->std::borrow::Cow<'_,str>{
+ use std::borrow::Cow;
+ if !body.contains(['\t','\r']){return Cow::Borrowed(body);}
+ let mut out=String::with_capacity(body.len());
+ let mut chars=body.chars().peekable();let mut col=0usize;
+ while let Some(ch)=chars.next(){
+  match ch{
+   '\r'=>{if chars.peek()==Some(&'\n'){chars.next();}out.push('\n');col=0;},
+   '\n'=>{out.push('\n');col=0;},
+   '\t'=>{let spaces=4-col%4;for _ in 0..spaces{out.push(' ');}col+=spaces;},
+   c=>{out.push(c);col+=1;}
+  }
+ }
+ Cow::Owned(out)
+}
 fn split_default()->f32{0.40}
 fn panes(ratio:f32)->pane_grid::State<bool>{pane_grid::State::with_configuration(pane_grid::Configuration::Split{axis:pane_grid::Axis::Vertical,ratio:ratio.clamp(0.28,0.72),a:Box::new(pane_grid::Configuration::Pane(false)),b:Box::new(pane_grid::Configuration::Pane(true))})}
 fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json"}else if quick{"quick.json"}else{"manager.json"}}
@@ -591,7 +608,7 @@ impl App{
     if let Some((w,h))=self.detail.as_ref().and_then(|d|d.image_size){preview=preview.push(text(format!("{} · {} × {}",storage::format_labels::name(self.chosen.as_deref().unwrap_or(""),self.en),w,h)).size(11));}
   }else if let Some(d)=&self.detail{
    let body=if d.body.is_empty(){self.t("Предпросмотр недоступен","Preview unavailable")}else{&d.body};
-   let mut label=text(body).size(15).width(Length::Fill).wrapping(iced::widget::text::Wrapping::WordOrGlyph);
+   let mut label=text(preview_text(body)).size(15).width(Length::Fill).shaping(iced::widget::text::Shaping::Advanced).wrapping(iced::widget::text::Wrapping::WordOrGlyph);
    if self.prefs.monospace{label=label.font(iced::Font::MONOSPACE);}
    preview=preview.push(scrollable(label).width(Length::Fill).height(Length::Fill));
   }else{preview=preview.push(text(self.t("Нет записей","No entries")));}
@@ -806,6 +823,38 @@ fn main()->iced::Result{
    assert_eq!(std::fs::read(&path).unwrap(),before,"format presentation must not rewrite history");
    drop(db);std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
   }
+ #[test]fn preview_normalizes_tabs_and_line_endings_only_for_display(){
+  let cases=[
+   ("\t\tЕсли Истина Тогда\r\n\t\t\tОбъект.Записать();\r\n\t\tКонецЕсли;",
+    "        Если Истина Тогда\n            Объект.Записать();\n        КонецЕсли;"),
+   ("А\tБ\r\n\r\nАБ\tВ\rABC\tD\n\t", "А   Б\n\nАБ  В\nABC D\n    "),
+   ("    уже есть отступы\n\nКод 🦀", "    уже есть отступы\n\nКод 🦀"),
+   ("<b>текст</b>\r\n\tстрока", "<b>текст</b>\n    строка"),
+   ("{\\rtf1\tтекст}\r", "{\\rtf1  текст}\n"),
+   ("", ""),
+  ];
+  for (original,want) in cases{assert_eq!(preview_text(original).as_ref(),want);}
+  let long=format!("{}\tконец","Ж".repeat(10001));
+  assert_eq!(preview_text(&long).as_ref(),format!("{}   конец","Ж".repeat(10001)));
+  assert!(matches!(preview_text("обычный текст\nбез табуляций"),std::borrow::Cow::Borrowed(_)));
+ }
+ #[test]fn preview_keeps_original_clipboard_parts_in_both_font_modes(){
+  let (path,mut db)=fixture();
+  let original="\t\tЗаявкаНаПодработку = Выборка.Заявка;\r\n\t\tОбъект.Статус = Перечисления.Статусы.ВРаботе;\r\n";
+  let snapshot=clip(original);assert!(db.save(&snapshot,now_ms()).unwrap());
+  let mut a=App::with_path(path.clone(),true,false,false);let key=a.selected_key().unwrap();
+  assert_eq!(a.detail.as_ref().unwrap().body,original);
+  let expected="        ЗаявкаНаПодработку = Выборка.Заявка;\n        Объект.Статус = Перечисления.Статусы.ВРаботе;\n";
+  for mono in [false,true,false]{
+   if a.prefs.monospace!=mono{send(&mut a,Message::ToggleMonospace);}
+   assert_eq!(a.prefs.monospace,mono);
+   let body=&a.detail.as_ref().unwrap().body;
+   assert_eq!(body,original);assert_eq!(preview_text(body).as_ref(),expected);
+   drop(a.view());
+   assert_eq!(Store::readonly(&path).unwrap().unwrap().parts(&key).unwrap(),snapshot.parts);
+  }
+  drop(a);drop(db);std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+ }
  #[test]fn manager_actions_and_preferences(){
   let (path,mut db)=fixture();let now=now_ms();
   for (i,v) in ["alpha","beta","https://example.invalid/test"].iter().enumerate(){assert!(db.save(&clip(v),now+i as i64).unwrap());}
