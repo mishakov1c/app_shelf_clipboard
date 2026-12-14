@@ -500,6 +500,11 @@ impl App{
   container(body).padding(12).width(Length::Fill).height(Length::Fill).into()
  }
  fn view(&self)->Element<'_,Message>{
+  #[cfg(not(feature="candidate"))]
+  if storage::lab_startup::enabled(){
+   static FIRST:std::sync::Once=std::sync::Once::new();
+   FIRST.call_once(||storage::lab_startup::mark("view",self.range().len()));
+  }
   if self.viewer{return self.viewer_view();}
   if self.settings{
    let names=[self.t("Отключено","Disabled"),"Ctrl+Shift+V","Ctrl+Shift+B","Ctrl+Shift+J","Ctrl+Shift+H"];

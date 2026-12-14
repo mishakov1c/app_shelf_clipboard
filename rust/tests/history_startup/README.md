@@ -1,7 +1,9 @@
 # CB-001: Windows history startup
 
-The ordinary Windows workflow builds the **lab** host and UI first, then runs
-this test with the existing UI test target. It is not a release command.
+The ordinary Windows workflow builds the **lab** host and UI. Its UI tests
+prepare the profiles and exercise the real scroll/selection handlers. Then
+MeasureIntegrated.ps1 -ManagerOnly runs the paired benchmark in the existing
+WinForms STA stand after manager acceptance. This is not a release command.
 There are no new production IPC methods, application settings, log files or
 timers. The opt-in markers and this test are excluded from candidate builds.
 
@@ -20,9 +22,9 @@ timers. The opt-in markers and this test are excluded from candidate builds.
 * The paired test uses separate byte-identical profiles on the same runner.
   It alternates the order of the old eager strategy and the viewport strategy,
   checks exact initial counts, and separately scrolls through every thumbnail
-  and compares the pixels with eager decoding. decoded_count is a count, not
-  a duration. All other numbers are times.
-* Filter the Windows UI test log for CB001. first_us is the first launch;
+  and compares the pixels with eager decoding. decoded_count is a count;
+  deferred is a flag for an early IPC reply during a slow launch.
+* Filter the Windows manager log for CB001. first_us is the first launch;
   reopen_median5_us is the per-metric median of the five fresh UI processes
   for the same running host. reactivate is a separate invoke while already
   open. Times are microseconds from Windows QueryPerformanceCounter. No tight
@@ -32,8 +34,9 @@ timers. The opt-in markers and this test are excluded from candidate builds.
   the window need not be foreground. redraw_at is the first Iced redraw event
   after draw, not proof of compositor/display presentation. iced_ack_at is when
   the Iced update loop handles that event. window_ack_at additionally waits for
-  the host response and a successful WM_NULL; it is an upper bound. page_at is
-  completion of initial app-state preparation. Other fields are intervals, not
+  host response, marker parsing and successful WM_NULL; it is an upper bound.
+  page_at is completion of initial app-state preparation; view_at marks the
+  first Iced view call. Other fields are intervals, not
   independent addends (e.g. spawn_call overlaps spawn_to_main); ipc_in and
   ipc_out include framing and scheduling. Local device latency, the AppShelf
   click before invoke, actual screen presentation and RDP remain unmeasured.

@@ -154,9 +154,13 @@ impl UiChild{
     if self.pid()?!=pid{return Err(format!("UI child exited before readiness: {prefix} (PID {pid})"));}
     let cancel=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     self.1=Some(cancel.clone());
+    #[cfg(not(feature="candidate"))]storage::lab_startup::mark("deferred",0);
     thread::Builder::new().name("clipboard-ui-readiness".into()).spawn(move||{
-     if let Err(e)=storage::window_focus::activate_deferred(pid,prefix,origin,&cancel){
-      if !cancel.load(std::sync::atomic::Ordering::Acquire){eprintln!("UI readiness: {prefix} (PID {pid}): {e}");}
+     match storage::window_focus::activate_deferred(pid,prefix,origin,&cancel){
+      Ok(_result)=>{
+       #[cfg(not(feature="candidate"))]storage::lab_startup::mark("active",matches!(_result,storage::window_focus::Activation::Foreground) as usize);
+      },
+      Err(e)=>if !cancel.load(std::sync::atomic::Ordering::Acquire){eprintln!("UI readiness: {prefix} (PID {pid}): {e}");}
      }
     }).map_err(|e|format!("Cannot start UI readiness worker: {e}"))?;
     Ok(pid)

@@ -201,17 +201,20 @@ function ReadExact($s,[int]$n,[int]$timeout=15000){
  while($offset -lt $n){$t=$s.ReadAsync($b,$offset,$n-$offset);if($RestoreOnly -or $FormatsOnly){$sw=[Diagnostics.Stopwatch]::StartNew();while(-not $t.IsCompleted -and $sw.ElapsedMilliseconds -lt $timeout){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 10};if(-not $t.IsCompleted){throw 'IPC timeout'}}elseif(-not $t.Wait($timeout)){throw 'IPC timeout'};$got=$t.Result;if($got -eq 0){throw 'IPC EOF'};$offset+=$got}
  return ,$b
 }
-function Request([string]$method,$extra=@{},[int]$timeout=15000){
+function Request([string]$method,$extra=@{},[int]$timeout=15000,[hashtable]$Timings=$null){
  $script:id++;$request=@{id=$script:id;apiVersion=1;method=$method}
  foreach($k in $extra.Keys){$request[$k]=$extra[$k]}
  $bytes=[Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Compress))
- $s=$p.StandardInput.BaseStream;$h=[BitConverter]::GetBytes([uint32]$bytes.Length);$s.Write($h,0,4);$s.Write($bytes,0,$bytes.Length);$s.Flush()
+ $s=$p.StandardInput.BaseStream;$h=[BitConverter]::GetBytes([uint32]$bytes.Length)
+ if($null -ne $Timings){$Timings.start=[Diagnostics.Stopwatch]::GetTimestamp()}
+ $s.Write($h,0,4);$s.Write($bytes,0,$bytes.Length);$s.Flush()
  $o=$p.StandardOutput.BaseStream
  try{
   $n=[BitConverter]::ToUInt32((ReadExact $o 4 $timeout),0)
   if($n -lt 1 -or $n -gt 65536){throw 'IPC response length'}
   $r=[Text.Encoding]::UTF8.GetString((ReadExact $o $n $timeout))|ConvertFrom-Json
  }catch{throw "IPC request '$method' (id $script:id) failed: $_"}
+ if($null -ne $Timings){$Timings.reply=[Diagnostics.Stopwatch]::GetTimestamp()}
  if($r.id -ne $script:id -or $r.apiVersion -ne 1 -or -not $r.ok){throw "Request $method failed: $($r.error)"}
  return $r
 }
@@ -531,6 +534,8 @@ try{
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Restarted host shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Restarted settings orphan'};$s.Dispose()
   Record 'actual settings shortcut selection, conflict, persistence, restart, disable' 1 'pass'
+  & (Join-Path $PSScriptRoot 'tests/history_startup/Run.ps1') -LabHost $exe
+  Record 'CB001 history IPC, redraw, responsive window, reactivation and exit' 1 'pass'
   return
  }
  if($RestoreOnly){
