@@ -72,7 +72,17 @@ fn icon_pixels(kind:Icon,rgb:[u8;3])->Vec<u8>{
   Icon::Copy=>{path(&[(7.,7.),(19.,7.),(19.,21.),(7.,21.),(7.,7.)]);path(&[(15.,7.),(15.,3.),(3.,3.),(3.,17.),(7.,17.)]);},
   Icon::Expand=>{path(&[(3.,9.),(3.,3.),(9.,3.)]);path(&[(15.,3.),(21.,3.),(21.,9.)]);path(&[(21.,15.),(21.,21.),(15.,21.)]);path(&[(9.,21.),(3.,21.),(3.,15.)]);},
   Icon::More=>dots.extend([(5.,12.,1.7),(12.,12.,1.7),(19.,12.,1.7)]),
-  Icon::Refresh=>{path(&[(20.,10.),(19.,6.),(16.,3.5),(11.,3.),(7.,4.),(4.,7.),(3.,12.)]);path(&[(20.,3.),(20.,10.),(13.,10.)]);path(&[(4.,14.),(5.,18.),(8.,20.5),(13.,21.),(17.,20.),(20.,17.),(21.,12.)]);path(&[(4.,21.),(4.,14.),(11.,14.)]);},
+  Icon::Refresh=>{
+   // Single clockwise arc. The open right edge stays legible at 18 px.
+   path(&[
+    (20.16,14.39),(19.36,16.25),(18.01,18.01),(16.25,19.36),(14.2,20.21),
+    (12.,20.5),(9.8,20.21),(7.75,19.36),(5.99,18.01),(4.64,16.25),
+    (3.79,14.2),(3.5,12.),(3.79,9.8),(4.64,7.75),(5.99,5.99),
+    (7.75,4.64),(9.8,3.79),(12.,3.5),(14.2,3.79),(16.25,4.64),
+    (18.01,5.99),(18.96,7.12),(20.4,9.2),
+   ]);
+   path(&[(20.4,3.6),(20.4,9.2),(14.8,9.2)]);
+  },
   Icon::Panel=>{path(&[(3.,4.),(21.,4.),(21.,20.),(3.,20.),(3.,4.)]);path(&[(14.,4.),(14.,20.)]);},
   Icon::Settings=>{
    path(&[(10.,3.),(14.,3.),(15.,6.),(18.,6.),(21.,9.),(19.,12.),(21.,15.),(18.,18.),(15.,18.),(14.,21.),(10.,21.),(9.,18.),(6.,18.),(3.,15.),(5.,12.),(3.,9.),(6.,6.),(9.,6.),(10.,3.)]);
@@ -813,6 +823,21 @@ mod history_startup;
    let root=base.join(format!("manager-tests-{}-{}",std::process::id(),now_ms()));
    let path=if storage::CANDIDATE{root.join("Plugins/Data/mishakov1c.clipboard/history.sqlite")}else{root.join("lab-history.sqlite")};
   std::fs::create_dir_all(path.parent().unwrap()).unwrap();let db=Db::open(&path,Limits::default()).unwrap();(path,db)
+ }
+ #[test]fn refresh_is_one_clockwise_arrow_in_history_and_quick_access(){
+  let pixels=icon_pixels(Icon::Refresh,ICON_NORMAL);
+  let alpha=|x:usize,y:usize|pixels[(64*y+x)*4+3];
+  // Crown, left, bottom, arc start, then the three points of the top-right arrowhead.
+  for (x,y) in [(31,9),(9,31),(31,54),(53,38),(54,10),(54,24),(40,24)]{
+   assert!(alpha(x,y)>192,"missing refresh stroke at ({x},{y})");
+  }
+  for y in 28..35{assert!((32..64).all(|x|alpha(x,y)==0),"closed refresh arc");}
+  assert!((17..30).all(|x|alpha(x,37)==0),"unexpected lower arrowhead");
+  let source=include_str!("ui.rs").split("#[cfg(test)]mod tests").next().unwrap();
+  let (quick,history)=source.split_once("let history_menu=").unwrap();
+  let binding=r#"icon_button(Icon::Refresh,self.t("Обновить","Refresh"),Message::Refresh)"#;
+  assert_eq!(quick.matches(binding).count(),1);
+  assert_eq!(history.matches(binding).count(),1);
  }
  #[test]fn vector_icons_are_visible_distinct_and_colored(){
   let mut unique=std::collections::HashSet::new();
