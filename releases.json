@@ -3,6 +3,26 @@
   "repository": "mishakov1c/app_shelf_clipboard",
   "releases": [
     {
+      "tag_name": "v0.5.8",
+      "body": "# ClipboardPlugin 0.5.8\r\n\r\n## Русский\r\n\r\n- В «Истории буфера» и «Быстром доступе» у кнопки «Обновить» теперь одна круговая стрелка вместо двух. Действие кнопки и подсказка остались прежними.\r\n- Установите обновление поверх текущей версии, затем снова включите плагин в AppShelf. Удалять плагин или очищать историю не нужно. Формат данных и настройки не менялись.\r\n\r\n## English\r\n\r\n- In Clipboard history and Quick access, the Refresh button now shows a single circular arrow instead of two. Its action and tooltip are unchanged.\r\n- Update in place and then re-enable the plugin in AppShelf. No need to uninstall or clear history. The data format and settings are unchanged.\r\n\nSource commit: 595b5be47b71310459b64aae091d28d85a9c016e\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49274904569\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.8.asplugin",
+          "size": 4646380,
+          "digest": "sha256:3bdee2a4fe12d99ab50cadbe01299d3b7d902083bcf7ccb36eec3cc6eab76815",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.8/ClipboardPlugin-0.5.8.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:81ee6231f1d5734a7f26eddcb400e5e0963fb32c0db69e0cffdb35c675745660",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.8/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.5.7",
       "body": "# ClipboardPlugin 0.5.7\r\n\r\n## Русский\r\n\r\n- История с изображениями открывается быстрее. Сначала загружаются миниатюры видимых записей и небольшой запас для прокрутки. Остальные подгружаются по мере просмотра.\r\n- Выбранное изображение остаётся в исходном разрешении. Формат базы, содержимое истории, настройки и быстрый доступ не менялись. После закрытия окна процесс интерфейса завершается.\r\n- В тесте на Windows с 5000 записями и 20 изображениями на первой странице время от команды открытия до отклика окна сократилось с 337 до 208 мс. Это медиана пяти повторных открытий на синтетических данных. На вашем ПК результат может отличаться.\r\n- Установите поверх 0.5.6 и снова включите плагин в AppShelf. Проверьте открытие истории, прокрутку списка и предпросмотр изображений.\r\n\r\n## English\r\n\r\n- History with images opens faster. Only thumbnails for the visible area and a small scroll margin load initially. The rest load as you scroll.\r\n- The selected image retains its native resolution. History data, database format, settings and Quick Access are unchanged. Closing the window still exits the UI process.\r\n- On a Windows runner with 5,000 synthetic entries and 20 images on the first page, time from the open command to a responsive window fell from 337 to 208 ms (median of five reopens). Your results may vary.\r\n- Install over 0.5.6 and re-enable the plugin in AppShelf. Check history startup, scrolling and image preview.\r\n\nSource commit: 0c4ee6de1da8dde9ef76ff147f8b9b550fd6b883\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49264619328\n",
       "draft": false,
