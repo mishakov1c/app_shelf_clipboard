@@ -4,6 +4,15 @@ Local clipboard history manager for [AppShelf](https://github.com/mishakov1c/app
 
 **Accepted stable release:** [0.5.6](https://github.com/mishakov1c/app_shelf_clipboard/releases/tag/v0.5.6), text preview rendering fix. Historical C# source and package remain at [v0.3.0](https://github.com/mishakov1c/app_shelf_clipboard/tree/v0.3.0); the separate Rust experiment remains at [rust-preview-v0.1.1](https://github.com/mishakov1c/app_shelf_clipboard/tree/rust-preview-v0.1.1). Old implementations are not built by the canonical workflow.
 
+## Screenshots
+
+Recording settings and session diagnostics in [0.5.9](https://github.com/mishakov1c/app_shelf_clipboard/releases/tag/v0.5.9). These screenshots use the Russian interface in an isolated Windows test session. The shortcuts shown are examples, not defaults.
+
+<p align="center">
+  <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="48%" alt="Clipboard settings with shortcuts for quick access and history, a recording toggle and application exclusions"></a>
+  <a href="docs/screenshots/diagnostics.png"><img src="docs/screenshots/diagnostics.png" width="48%" alt="Session counters for saved, repeated and excluded items, without clipboard contents"></a>
+</p>
+
 ## Install / update
 
 Download the `.asplugin` package from [GitHub Releases](https://github.com/mishakov1c/app_shelf_clipboard/releases) or use AppShelf **Updates → Plugins → Details** for the installed canonical plugin (enable plugin previews for background preview checks). The canonical ID is `mishakov1c.clipboard`; update source is this repository, releases use numeric tags such as `v0.5.2`. Installation is manual and requires trust. Enabling the plugin starts recording. Use **Pause recording** / **Resume recording** in settings. A manual pause is preserved across restarts. Add the Clipboard indicator from the plugin manager or bottom panel; it displays only the recording, paused or error state beside its title, and opens history when clicked. Ctrl+Shift+H opens the full history; Ctrl+Shift+V opens quick access with image thumbnails and the selected image preview. Both shortcuts can be changed or disabled independently in settings, and defaults are registered only if available. Enter / Shift+Enter paste rich / plain text, Ctrl+C copies, arrows select, Escape closes. Preview uses original image dimensions; a separate viewer provides Fit / 100%, zoom and pan.
