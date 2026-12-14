@@ -27,7 +27,9 @@ fn preview_text(body:&str)->std::borrow::Cow<'_,str>{
 fn split_default()->f32{0.40}
 fn panes(ratio:f32)->pane_grid::State<bool>{pane_grid::State::with_configuration(pane_grid::Configuration::Split{axis:pane_grid::Axis::Vertical,ratio:ratio.clamp(0.28,0.72),a:Box::new(pane_grid::Configuration::Pane(false)),b:Box::new(pane_grid::Configuration::Pane(true))})}
 fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json"}else if quick{"quick.json"}else{"manager.json"}}
-fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if quick{460.0}else{900.0},height:if quick{500.0}else{600.0},split:split_default(),monospace:false};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&p.split.is_finite()&&(0.28..=0.72).contains(&p.split)&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
+fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if settings{650.0}else if quick{460.0}else{900.0},height:if settings{380.0}else if quick{500.0}else{600.0},split:split_default(),monospace:false};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&p.split.is_finite()&&(0.28..=0.72).contains(&p.split)&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
+fn settings_scroll_id()->scrollable::Id{scrollable::Id::new("settings-body")}
+fn settings_top()->Task<Message>{scrollable::scroll_to(settings_scroll_id(),scrollable::AbsoluteOffset::default())}
 const PAGE:usize=100;
 #[path="ui/history_thumbnails.rs"]mod history_thumbnails;
 fn color(r:u8,g:u8,b:u8)->Color{Color::from_rgb8(r,g,b)}
@@ -140,11 +142,11 @@ fn pick_menu_style(_: &Theme)->iced::widget::overlay::menu::Style{
 }
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
-struct App{menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:history_thumbnails::Thumbnails,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
+struct App{menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:history_thumbnails::Thumbnails,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics_open:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
 #[derive(Debug,Clone)]enum Message{
  #[cfg(not(feature="candidate"))]StartupFrame,
- HistoryViewport(f32,f32,f32),PollSettingsReply,Menu(bool),HistoryHotkey(u32),HistoryShortcut(u32),OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,ToggleMonospace,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
+ HistoryViewport(f32,f32,f32),PollSettingsReply,Menu(bool),HistoryHotkey(u32),HistoryShortcut(u32),OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,ToggleMonospace,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool),ToggleDiagnostics,SettingsTab(bool),SettingsPage(i8)}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
@@ -157,7 +159,7 @@ impl App{
  fn with_mode(path:PathBuf,en:bool,settings:bool,quick:bool,viewer:bool)->Self{
   let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
   let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
-  let mut a=Self{menu:None,history_hotkey:std::env::var("APPSHELF_HISTORY_HOTKEY").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),manager_link:!viewer&&!settings&&!quick&&std::env::var_os("APPSHELF_UI_MANAGER").is_some(),manager_pending:Default::default(),quick_offset:0.0,quick_height:(prefs.height-160.0).max(60.0),viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
+  let mut a=Self{menu:None,history_hotkey:std::env::var("APPSHELF_HISTORY_HOTKEY").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),manager_link:!viewer&&!settings&&!quick&&std::env::var_os("APPSHELF_UI_MANAGER").is_some(),manager_pending:Default::default(),quick_offset:0.0,quick_height:(prefs.height-160.0).max(60.0),viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics_open:false,diagnostics:None};
   if !settings{
    #[cfg(not(feature="candidate"))]storage::lab_startup::mark("watch",0);
    a.check_revision();
@@ -453,7 +455,22 @@ impl App{
    Message::Exclusions(s)=>{if self.settings&&!self.privacy_pending{self.exclusions=s.chars().take(3200).collect();}},
    Message::SaveExclusions=>{if self.viewer{self.export()}else{self.save_exclusions()}},
    Message::Diagnostics(reset)=>self.recording_request(if reset{0x105}else{0x104}),
-   Message::FocusExclusions=>{if self.settings&&self.hotkey.is_some(){return iced::widget::text_input::focus(exclusions_id());}},
+   Message::ToggleDiagnostics=>{
+    if self.settings&&self.hotkey.is_some(){
+     if self.diagnostics_open{self.diagnostics_open=false;return settings_top();}
+     if !self.record_pending&&!self.hotkey_pending&&!self.privacy_pending{
+      self.diagnostics_open=true;self.recording_request(0x104);
+     }
+    }
+   },
+   Message::SettingsTab(backwards)=>{if self.settings&&self.hotkey.is_some(){
+    let focus=if backwards{iced::widget::focus_previous()}else{iced::widget::focus_next()};
+    return Task::batch([settings_top(),focus]);
+   }},
+   Message::SettingsPage(step)=>{if self.settings{
+    return scrollable::scroll_by(settings_scroll_id(),scrollable::AbsoluteOffset{x:0.,y:step as f32*(self.prefs.height-58.)});
+   }},
+   Message::FocusExclusions=>{if self.settings&&self.hotkey.is_some(){return Task::batch([settings_top(),iced::widget::text_input::focus(exclusions_id())]);}},
    Message::Copy(plain)=>{self.menu=None;self.context=None;self.copy(plain)},Message::Export=>{self.menu=None;self.context=None;self.export()},Message::Hotkey(key)=>self.set_hotkey(key,false),
    Message::Paste(plain)=>{if self.quick&&self.paste(plain){self.persist();return iced::window::get_latest().and_then(iced::window::close);}},
    Message::Close=>{self.close_viewer_child();self.persist();storage::window_focus::return_to_origin();return iced::window::get_latest().and_then(iced::window::close);},
@@ -509,43 +526,79 @@ impl App{
   if !self.notice.is_empty(){body=body.push(text(&self.notice).size(12));}if !self.error.is_empty(){body=body.push(text(&self.error).size(12));}
   container(body).padding(12).width(Length::Fill).height(Length::Fill).into()
  }
- fn view(&self)->Element<'_,Message>{
-  #[cfg(not(feature="candidate"))]
-  if storage::lab_startup::enabled(){
-   static FIRST:std::sync::Once=std::sync::Once::new();
-   FIRST.call_once(||storage::lab_startup::mark("view",self.range().len()));
-  }
-  if self.viewer{return self.viewer_view();}
-  if self.settings{
-   let names=[self.t("Отключено","Disabled"),"Ctrl+Shift+V","Ctrl+Shift+B","Ctrl+Shift+J","Ctrl+Shift+H"];
-   let mut body=column![row![text(self.t("Настройки буфера обмена","Clipboard settings")).size(24).width(Length::Fill)],text(if storage::CANDIDATE{self.t("История хранится локально без шифрования. Не копируйте секреты при включённой записи.","History is stored locally without encryption. Do not copy secrets while recording.")}else{self.t("Экспериментальный режим. Только тестовые данные.","Experiment. Synthetic data only.")}).size(17),text(self.t("Горячая клавиша быстрого доступа","Quick access shortcut"))].spacing(16);
-   if let Some(key)=self.hotkey{
-    let current=names[HOTKEYS.iter().position(|k|*k==key).unwrap_or(0)];
-    if self.hotkey_pending{body=body.push(text(self.t("Применение…","Applying…")));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::Hotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])).style(pick_style).menu_style(pick_menu_style));}
-   }else{body=body.push(text(self.t("Настройка недоступна вне тестового стенда","Unavailable outside the test harness")));}
+ fn settings_view(&self)->Element<'_,Message>{
+  use iced::Alignment;
+  let live=!self.hotkey_pending&&!self.record_pending&&!self.privacy_pending;
+  let names=[self.t("Отключено","Disabled"),"Ctrl+Shift+V","Ctrl+Shift+B","Ctrl+Shift+J","Ctrl+Shift+H"];
+  let label=|key|names[HOTKEYS.iter().position(|k|*k==key).unwrap_or(0)];
+  let mut body=column![
+   text(self.t("Настройки буфера обмена","Clipboard settings")).size(22),
+   text(if storage::CANDIDATE{
+    self.t("История хранится локально без шифрования. Не копируйте секреты при включённой записи.","History is stored locally without encryption. Do not copy secrets while recording.")
+   }else{self.t("Экспериментальный режим. Только тестовые данные.","Experiment. Synthetic data only.")})
+    .size(15).color(color(250,209,148))
+  ].width(Length::Fill).spacing(7);
+
+  // Only horizontal grouping depends on width. Height always comes from the
+  // measured child tree, including actual line wraps and live status messages.
+  let stacked=(420.0..610.0).contains(&self.prefs.width);
+  let selector_width=if stacked{Length::Fill}else{Length::Fixed(152.0)};
+  let shortcut=|title:&'static str,control:Element<'static,Message>|->Element<'static,Message>{
+   if stacked{column![text(title).size(15),control].spacing(3).width(Length::Fill).into()}
+   else{row![text(title).size(15).width(Length::Fill),control].spacing(6).align_y(Alignment::Center).width(Length::Fill).into()}
+  };
+  if let Some(key)=self.hotkey{
+   let quick=shortcut(self.t("Быстрый доступ","Quick access"),if self.hotkey_pending{
+    text(self.t("Применение…","Applying…")).width(selector_width).into()
+   }else{
+    iced::widget::pick_list(names.to_vec(),Some(label(key)),move |v|Message::Hotkey(HOTKEYS[names.iter().position(|s|*s==v).unwrap_or(0)]))
+     .width(selector_width).style(pick_style).menu_style(pick_menu_style).into()
+   });
    if let Some(key)=self.history_hotkey{
-    body=body.push(text(self.t("Горячая клавиша истории","Clipboard history shortcut")));
-    let current=names[HOTKEYS.iter().position(|k|*k==key).unwrap_or(0)];
-    if self.hotkey_pending{body=body.push(text(current));}else{body=body.push(iced::widget::pick_list(names.to_vec(),Some(current),move |label|Message::HistoryHotkey(HOTKEYS[names.iter().position(|v|*v==label).unwrap_or(0)])).style(pick_style).menu_style(pick_menu_style));}
-   }
-   if self.hotkey.is_some(){
-    body=body.push(text(if self.record_fault{self.t("Запись остановлена из-за ошибки","Recording stopped on error")}else if self.recording{self.t("Запись включена","Recording on")}else{self.t("Запись выключена","Recording off")}));
-    let change=if self.recording{false}else{true};
-    body=body.push(button(if change{if storage::CANDIDATE{self.t("Возобновить запись","Resume recording")}else{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")}}else{self.t("Приостановить запись","Pause recording")}).on_press_maybe((!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending).then_some(Message::Recording(change))));
-    body=body.push(text(self.t("Дополнительные исключения (имена EXE через ;)","Additional exclusions (EXE names separated by ;)")).size(13));
-    let field=text_input("example.exe; other.exe",&self.exclusions).id(exclusions_id()).style(input_style);
-    let field=if self.privacy_pending{field}else{field.on_input(Message::Exclusions)};
-    body=body.push(row![field,button(self.t("Сохранить","Save")).on_press_maybe((!self.privacy_pending&&!self.record_pending&&!self.hotkey_pending).then_some(Message::SaveExclusions))].spacing(8));
-    if storage::privacy::Policy::load(&self.path).is_err(){body=body.push(text(self.t("Настройки приватности повреждены. Сохраните корректный список.","Privacy settings damaged. Save a valid list.")).size(12));}
-    body=body.push(text(self.t("Ctrl+R — запись; Ctrl+E — исключения; Ctrl+S — сохранить","Ctrl+R — recording; Ctrl+E — exclusions; Ctrl+S — save")).size(12));
-    body=body.push(text(self.t("Парольные менеджеры и приватные форматы исключаются автоматически.","Password managers and privacy-marked formats are excluded automatically.")).size(12));
-   }
-   if self.hotkey.is_some(){
-     body=body.push(text(self.t("Диагностика записи","Capture diagnostics")).size(20));
-     body=body.push(text(format!("{}: {}",self.t("Сборка","Build"),storage::TEST_BUILD_ID)).size(12));
-    body=body.push(text(self.t("Только счётчики текущего сеанса и причины. Содержимое буфера не сохраняется в диагностике.","Session counters and reasons only. Diagnostics do not store clipboard contents.")).size(12));
-    let enabled=!self.record_pending&&!self.hotkey_pending&&!self.privacy_pending;
-    body=body.push(row![button(self.t("Обновить диагностику","Refresh diagnostics")).on_press_maybe(enabled.then_some(Message::Diagnostics(false))),button(self.t("Сбросить счётчики","Reset counters")).on_press_maybe(enabled.then_some(Message::Diagnostics(true)))].spacing(8));
+    let history=shortcut(self.t("История","History"),if self.hotkey_pending{
+     text(label(key)).width(selector_width).into()
+    }else{
+     iced::widget::pick_list(names.to_vec(),Some(label(key)),move |v|Message::HistoryHotkey(HOTKEYS[names.iter().position(|s|*s==v).unwrap_or(0)]))
+      .width(selector_width).style(pick_style).menu_style(pick_menu_style).into()
+    });
+    body=if self.prefs.width>=420.0{body.push(row![quick,history].spacing(16))}
+         else{body.push(column![quick,history].spacing(6))};
+   }else{body=body.push(quick);}
+   body=body.push(text(self.t("Ctrl+1–5 — быстрый доступ; Ctrl+F1–F5 — история","Ctrl+1–5 — quick shortcut; Ctrl+F1–F5 — history shortcut")).size(13));
+   let state=if self.record_fault{self.t("Запись остановлена из-за ошибки","Recording stopped on error")}
+    else if self.recording{self.t("Запись включена","Recording on")}else{self.t("Запись выключена","Recording off")};
+   let action=if self.recording{self.t("Приостановить запись","Pause recording")}
+    else if storage::CANDIDATE{self.t("Возобновить запись","Resume recording")}
+    else{self.t("Разрешить тестовую запись до закрытия плагина","Allow test recording for this session")};
+   let record=button(text(action).size(15)).padding([6,10]).on_press_maybe(live.then_some(Message::Recording(!self.recording)));
+   let status=text(state).width(Length::Fill).color(if self.record_fault{color(252,145,145)}else if self.recording{color(141,222,181)}else{color(225,234,249)});
+   body=if !storage::CANDIDATE&&!self.recording{body.push(column![status,record].spacing(4))}
+    else{body.push(row![status,record].spacing(8).align_y(Alignment::Center))};
+   let field=text_input("example.exe; other.exe",&self.exclusions).width(Length::Fill).id(exclusions_id()).style(input_style);
+   let field=if self.privacy_pending{field}else{field.on_input(Message::Exclusions)};
+   body=body.push(column![
+    text(self.t("Дополнительные исключения (имена EXE через ;)","Additional exclusions (EXE names separated by ;)")).size(14),
+    row![field,button(text(self.t("Сохранить","Save")).size(15)).padding([6,10]).on_press_maybe(live.then_some(Message::SaveExclusions))].spacing(8).align_y(Alignment::Center),
+    text(self.t("Парольные менеджеры и приватные форматы исключаются автоматически.","Password managers and privacy-marked formats are excluded automatically.")).size(13),
+    text(self.t("Ctrl+R — запись; Ctrl+E — исключения; Ctrl+S — сохранить","Ctrl+R — recording; Ctrl+E — exclusions; Ctrl+S — save")).size(13)
+   ].spacing(4));
+   if storage::privacy::Policy::load(&self.path).is_err(){body=body.push(text(self.t("Настройки приватности повреждены. Сохраните корректный список.","Privacy settings damaged. Save a valid list.")).size(14));}
+  }else{body=body.push(text(self.t("Настройка недоступна вне тестового стенда","Unavailable outside the test harness")));}
+  if !self.notice.is_empty(){body=body.push(text(&self.notice).size(15));}
+  if !self.error.is_empty(){body=body.push(text(&self.error).size(15).color(color(252,145,145)));}
+  if self.hotkey.is_some(){
+   let toggle=if self.diagnostics_open{self.t("Свернуть диагностику","Hide diagnostics")}else{self.t("Диагностика записи","Capture diagnostics")};
+   body=body.push(row![
+    button(text(toggle).size(15)).padding([6,10]).on_press_maybe((self.diagnostics_open||live).then_some(Message::ToggleDiagnostics)),
+    text("Ctrl+D").size(13).width(Length::Fill),
+    text(format!("{}: {}",self.t("Сборка","Build"),storage::TEST_BUILD_ID)).size(13)
+   ].spacing(8).align_y(Alignment::Center));
+   if self.diagnostics_open{
+    body=body.push(text(self.t("Только счётчики текущего сеанса и причины. Содержимое буфера не сохраняется в диагностике.","Session counters and reasons only. Diagnostics do not store clipboard contents.")).size(13));
+    body=body.push(row![
+     button(text(self.t("Обновить диагностику","Refresh diagnostics")).size(15)).padding([6,10]).on_press_maybe(live.then_some(Message::Diagnostics(false))),
+     button(text(self.t("Сбросить счётчики","Reset counters")).size(15)).padding([6,10]).on_press_maybe(live.then_some(Message::Diagnostics(true)))
+    ].spacing(8).wrap());
     if let Some(d)=&self.diagnostics{
      body=body.push(text(format!("{}: {}",self.t("Всего результатов","Total outcomes"),d.total())));
      for o in storage::diagnostics::Outcome::ALL{body=body.push(text(format!("{}: {}",self.outcome_label(o),d.counts[o as usize])).size(13));}
@@ -559,22 +612,36 @@ impl App{
         "owner_process_unavailable"=>self.t("Процесс владельца недоступен","Owner process unavailable"),
         "rdp_marker_override"=>self.t("Системный RDP: разрешена локальная история","System RDP: local history allowed"),
         _=>v
-       })).unwrap_or_default();body=body.push(text(format!("{} {} — {}{}",(storage::storage::now_ms().saturating_sub(e.at)/1000).max(0),self.t("сек. назад","sec ago"),self.outcome_label(e.outcome),detail)).size(12));
+       })).unwrap_or_default();body=body.push(text(format!("{} {} — {}{}",(storage::storage::now_ms().saturating_sub(e.at)/1000).max(0),self.t("сек. назад","sec ago"),self.outcome_label(e.outcome),detail)).size(13));
        if let Some(states)=e.markers{
         for (name,state) in storage::diagnostics::MARKER_NAMES.into_iter().zip(states){
-         body=body.push(text(format!("  {name}: {}",self.marker_label(state))).size(12));
+         body=body.push(text(format!("  {name}: {}",self.marker_label(state))).size(13));
         }
        }
        if e.omitted!=0{
         let formats=[(1,"Unicode"),(2,"HTML"),(4,"RTF"),(8,"PNG/DIB"),(16,"files")].into_iter().filter_map(|(mask,name)|(e.omitted&mask!=0).then_some(name)).collect::<Vec<_>>().join(", ");
-        body=body.push(text(format!("  {}: {formats}",self.t("Пропущены временно недоступные форматы","Temporarily unavailable formats omitted"))).size(12));
+        body=body.push(text(format!("  {}: {formats}",self.t("Пропущены временно недоступные форматы","Temporarily unavailable formats omitted"))).size(13));
        }
       }
     }
    }
-   body=body.push(text(self.t("Ctrl+1–5 — быстрый доступ; Ctrl+F1–F5 — история","Ctrl+1–5 — quick shortcut; Ctrl+F1–F5 — history shortcut")).size(12)).push(text(&self.notice)).push(text(&self.error));
-   return container(scrollable(body)).padding(20).width(Length::Fill).height(Length::Fill).into();
   }
+  // Iced 0.13's embedded scrollbar spacing makes the rail unconditional.
+  // Reserve only a horizontal gutter inside the content. The native overflow
+  // check now owns visibility and the thumb can never cover the Save button.
+  let content=container(body).width(Length::Fill).padding(iced::Padding{right:14.0,..Default::default()});
+  let panel=scrollable(content).id(settings_scroll_id()).width(Length::Fill).height(Length::Fill)
+   .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(8).scroller_width(8)));
+  container(panel).padding(iced::Padding{top:12.0,bottom:12.0,left:16.0,right:4.0}).width(Length::Fill).height(Length::Fill).into()
+ }
+ fn view(&self)->Element<'_,Message>{
+  #[cfg(not(feature="candidate"))]
+  if storage::lab_startup::enabled(){
+   static FIRST:std::sync::Once=std::sync::Once::new();
+   FIRST.call_once(||storage::lab_startup::mark("view",self.range().len()));
+  }
+  if self.viewer{return self.viewer_view();}
+  if self.settings{return self.settings_view();}
   if self.quick{
    let mut items=Column::new().spacing(5);
    for r in &self.rows{
@@ -748,7 +815,7 @@ fn main()->iced::Result{
  let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let viewer=std::env::args().any(|s|s=="--viewer");let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
  #[cfg(not(feature="candidate"))]storage::lab_startup::mark("iced",0);
  iced::application(App::title,App::update,App::view).theme(App::theme)
-  .window(iced::window::Settings{size:iced::Size::new(prefs.width,prefs.height),icon:clipboard_icon(),exit_on_close_request:false,..Default::default()})
+  .window(iced::window::Settings{size:iced::Size::new(prefs.width,prefs.height),min_size:settings.then_some(iced::Size::new(340.,300.)),icon:clipboard_icon(),exit_on_close_request:false,..Default::default()})
   .subscription(|a|iced::Subscription::batch([
    #[cfg(not(feature="candidate"))]first_frame(),
    iced::time::every(Duration::from_secs(2)).map(|_|Message::Tick),
@@ -756,6 +823,17 @@ fn main()->iced::Result{
    iced::window::resize_events().map(|(_,s)|Message::Resized(s)),
    iced::window::close_requests().map(|_|Message::Close),
    if a.viewer{iced::event::listen_with(|event,_,_|match event{iced::Event::Mouse(iced::mouse::Event::CursorMoved{position})=>Some(Message::Cursor(position)),iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))=>Some(Message::PanEnd),_=>None})}else{iced::Subscription::none()},
+   if a.settings{iced::event::listen_with(|event,_,_|{
+    use iced::keyboard::{Key,key::Named,Event};
+    let iced::Event::Keyboard(Event::KeyPressed{key,modifiers,..})=event else{return None;};
+    match key{
+     Key::Named(Named::Tab) if !modifiers.control()&&!modifiers.alt()=>Some(Message::SettingsTab(modifiers.shift())),
+     Key::Named(Named::PageUp)=>Some(Message::SettingsPage(-1)),
+     Key::Named(Named::PageDown)=>Some(Message::SettingsPage(1)),
+     Key::Character(c) if c.eq_ignore_ascii_case("d")&&modifiers.control()&&!modifiers.alt()&&!modifiers.shift()=>Some(Message::ToggleDiagnostics),
+     _=>None
+    }
+   })}else{iced::Subscription::none()},
    iced::event::listen_with(|event,status,_|{
     use iced::keyboard::{Key,key::Named,Event};
     let iced::Event::Keyboard(Event::KeyPressed{key,modifiers,..})=event else{return None;};
@@ -823,6 +901,31 @@ mod history_startup;
    let root=base.join(format!("manager-tests-{}-{}",std::process::id(),now_ms()));
    let path=if storage::CANDIDATE{root.join("Plugins/Data/mishakov1c.clipboard/history.sqlite")}else{root.join("lab-history.sqlite")};
   std::fs::create_dir_all(path.parent().unwrap()).unwrap();let db=Db::open(&path,Limits::default()).unwrap();(path,db)
+ }
+ #[test]fn compact_settings_use_independent_defaults_and_keep_recording_state(){
+  let (path,db)=fixture();
+  let original=std::fs::read(&path).unwrap();
+  for en in [false,true]{
+   let mut a=App::with_path(path.clone(),en,true,false);
+   assert_eq!((a.prefs.width,a.prefs.height),(650.,380.));
+   a.hotkey=Some(0x4a);a.history_hotkey=Some(0x48);a.recording=true;
+   a.exclusions="synthetic.exe".into();
+   for (w,h) in [(810.,455.),(650.,380.),(500.,408.),(340.,300.)]{
+    send(&mut a,Message::Resized(iced::Size::new(w,h)));
+    drop(a.view());
+    a.diagnostics_open=true;drop(a.view());
+    send(&mut a,Message::ToggleDiagnostics);assert!(!a.diagnostics_open);
+    send(&mut a,Message::SettingsTab(false));send(&mut a,Message::SettingsTab(true));
+    assert_eq!((a.hotkey,a.history_hotkey),(Some(0x4a),Some(0x48)));
+    assert!(a.recording&&!a.record_pending&&!a.hotkey_pending&&!a.privacy_pending);
+    assert_eq!(a.exclusions,"synthetic.exe");
+   }
+   a.notice="Saved".into();a.error="Error".into();drop(a.view());
+  }
+  assert_eq!(preferences(&path,false,false).width,900.);
+  assert_eq!(preferences(&path,false,true).width,460.);
+  assert_eq!(std::fs::read(&path).unwrap(),original);
+  drop(db);std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
  }
  #[test]fn refresh_is_one_clockwise_arrow_in_history_and_quick_access(){
   let pixels=icon_pixels(Icon::Refresh,ICON_NORMAL);

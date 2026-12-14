@@ -384,6 +384,18 @@ try{
   Record 'production quick Enter paste, original field, no duplicate, closes' 1 'pass'
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate auto restart shutdown failed'}
   Record 'candidate auto start, foreground PNG, indicator, durable pause/resume, auto restart' 1 'pass'
+  if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan after quick paste'}
+  $s.Dispose();$p.Dispose();$script:id=0
+  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
+  $version=(Get-Content (Join-Path $PSScriptRoot '../plugin.json') -Raw|ConvertFrom-Json).version
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion=$version;locale='ru-RU';dataDirectory=$root})
+  [void](Request 'startBackground')
+  $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Настройки'
+  & (Join-Path $PSScriptRoot 'tests/CompactSettings.ps1') -Child $s -Data $root -OutputFolder $reportPath
+  Record 'candidate settings: real fit, separate scroll gutter, diagnostic wheel, Tab and save' 1 'pass'
+  [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate RU settings shutdown failed'}
+  if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate RU settings orphan'}
+  $s.Dispose()
   return
  }
  [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$root})
