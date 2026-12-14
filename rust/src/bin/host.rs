@@ -144,7 +144,10 @@ impl UiChild{
  fn activate_window(&mut self,pid:u32,prefix:&'static str,origin:storage::window_focus::Origin)->Result<u32,String>{
   self.cancel_activation();
   match storage::window_focus::activate(pid,prefix,origin){
-   Ok(_)=>Ok(pid),
+   Ok(_result)=>{
+    #[cfg(not(feature="candidate"))]storage::lab_startup::mark("active",matches!(_result,storage::window_focus::Activation::Foreground) as usize);
+    Ok(pid)
+   },
    Err(e) if e==storage::window_focus::READINESS_TIMEOUT=>{
     // Only a live child can have an outstanding startup request. A separate
     // bounded worker allows the protocol and capture loop to keep servicing IPC.
@@ -179,7 +182,9 @@ impl UiChild{
   if mode==2{if let Some(t)=ctx.target{cmd.env("APPSHELF_LAB_PASTE_TARGET",serde_json::to_string(&t).map_err(|_|"Target encoding")?);}}
   if mode==1&&ctx.settings_enabled{cmd.env("APPSHELF_LAB_HOTKEY_UI",ctx.hotkey.to_string()).env("APPSHELF_HISTORY_HOTKEY",ctx.history_hotkey.to_string()).env("APPSHELF_LAB_RECORDING",if ctx.recording{"1"}else{"0"}).stdout(Stdio::piped());}
   if mode==0&&ctx.settings_enabled{cmd.env("APPSHELF_UI_MANAGER","1").env("APPSHELF_LAB_RECORDING",if ctx.recording{"1"}else{"0"}).stdout(Stdio::piped());}
+  #[cfg(not(feature="candidate"))]storage::lab_startup::mark("spawn",0);
   let mut child=cmd.spawn().map_err(|_|"UI spawn")?;let pid=child.id();
+  #[cfg(not(feature="candidate"))]storage::lab_startup::mark("spawned",0);
   if let Some(mut out)=child.stdout.take(){
    let tx=ctx.tx.clone();let dispatcher=ctx.dispatcher;
    thread::spawn(move||{let mut b=[0;4];while out.read_exact(&mut b).is_ok(){
@@ -350,6 +355,7 @@ fn main(){
      },
      Action::Widgets=>{response["widgets"]=clipboard_widgets(session.en,recording,capture_error);},
      Action::History|Action::Settings|Action::Quick=>{
+      #[cfg(not(feature="candidate"))]storage::lab_startup::mark("dispatch",0);
       if !lab_path(path){return Err("invalid lab path".into());}
       let ctx=UiContext{dispatcher:handle,tx:&ui_tx,hotkey,history_hotkey,settings_enabled:controls&&session.started,target:None,recording};
       let pid=match action{Action::History=>history.show(path,session.en,0,ctx)?,Action::Settings=>settings.show(path,session.en,1,ctx)?,_=>quick.show(path,session.en,2,ctx)?};

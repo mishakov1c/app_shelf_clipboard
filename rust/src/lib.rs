@@ -9,6 +9,8 @@ pub mod diagnostics;
 pub mod manager_requests;
 pub mod format_labels;
 pub mod window_focus;
+#[cfg(not(feature="candidate"))]
+pub mod lab_startup;
 use diagnostics::Outcome;
 pub const CANDIDATE:bool=cfg!(feature="candidate");
 pub const CANDIDATE_ID:&str="mishakov1c.clipboard";

@@ -131,7 +131,9 @@ fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
 struct App{menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
-#[derive(Debug,Clone)]enum Message{PollSettingsReply,Menu(bool),HistoryHotkey(u32),HistoryShortcut(u32),OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,ToggleMonospace,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
+#[derive(Debug,Clone)]enum Message{
+ #[cfg(not(feature="candidate"))]StartupFrame,
+ PollSettingsReply,Menu(bool),HistoryHotkey(u32),HistoryShortcut(u32),OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,ToggleMonospace,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
@@ -145,7 +147,13 @@ impl App{
   let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
   let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
   let mut a=Self{menu:None,history_hotkey:std::env::var("APPSHELF_HISTORY_HOTKEY").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),manager_link:!viewer&&!settings&&!quick&&std::env::var_os("APPSHELF_UI_MANAGER").is_some(),manager_pending:Default::default(),quick_offset:0.0,quick_height:(prefs.height-160.0).max(60.0),viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics:None};
-  if !settings{a.check_revision();if !viewer{a.reload();}}a
+  if !settings{
+   #[cfg(not(feature="candidate"))]storage::lab_startup::mark("watch",0);
+   a.check_revision();
+   #[cfg(not(feature="candidate"))]storage::lab_startup::mark("watched",0);
+   if !viewer{a.reload();}
+  }
+  a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
  fn title(&self)->String{if self.viewer{self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer").into()}else if self.settings{self.t("ClipboardPlugin — Настройки","ClipboardPlugin — Settings").into()}else if self.quick{self.t("Буфер обмена — Быстрый доступ","Clipboard — Quick access").into()}else{format!("{} ({})",self.t("AppShelf — Буфер обмена","AppShelf — Clipboard"),self.rows.len())}}
@@ -271,6 +279,7 @@ impl App{
    Ok(Some(s))=>match s.rows(&self.query,self.filter){Ok(rows)=>self.rows=rows,Err(e)=>self.error=e},
    Ok(None)=>{},Err(e)=>self.error=e
   }
+  #[cfg(not(feature="candidate"))]storage::lab_startup::mark("rows",self.rows.len());
   if self.quick{self.rows.truncate(PAGE);}
   self.load_page();
  }
@@ -283,9 +292,21 @@ impl App{
      Err(_)=>{self.rows[i].format_names.clear();self.error=self.t("Не удалось получить форматы клипа","Could not read clip formats").into();}
     }
    }
+   #[cfg(not(feature="candidate"))]
+   if storage::lab_startup::enabled(){storage::lab_startup::mark("headers",self.range().filter(|&i|!self.rows[i].format_names.is_empty()).count());}
    for i in self.range(){let r=&self.rows[i];if (self.quick||self.show_preview)&&!self.settings&&r.formats&8!=0{if let Ok(d)=s.detail_key(&r.key){if let Some(rgba)=d.rgba{self.thumbs.insert(r.id,image::Handle::from_rgba(storage::THUMB_WIDTH,storage::THUMB_HEIGHT,rgba));}}}}
   }
+  #[cfg(not(feature="candidate"))]storage::lab_startup::mark("thumbs",self.thumbs.len());
   self.select(self.rows.get(self.page*PAGE).map(|r|r.id));
+  #[cfg(not(feature="candidate"))]
+  if storage::lab_startup::enabled(){
+   let selected=match &self.detail{
+    Some(d) if self.preview.is_some()=>d.image_size.map_or(0,|(w,h)|w as usize*h as usize),
+    Some(d) if !d.body.is_empty()=>1,
+    _=>0,
+   };
+   storage::lab_startup::mark("selected",selected);
+  }
  }
  fn select(&mut self,id:Option<i64>){
   self.menu=None;self.image_click=None;self.context=None;self.selected=id;self.detail=None;self.preview=None;self.formats.clear();self.chosen=None;self.confirm=None;
@@ -365,6 +386,7 @@ impl App{
  }
  fn update(&mut self,m:Message)->Task<Message>{
   match m{
+   #[cfg(not(feature="candidate"))]Message::StartupFrame=>storage::lab_startup::mark("interactive",self.error.is_empty() as usize),
    Message::HistoryHotkey(key)=>self.set_hotkey(key,true),Message::HistoryShortcut(n)=>{if self.settings{if let Some(key)=HOTKEYS.get(n as usize){self.set_hotkey(*key,true);}}},
    Message::PollSettingsReply=>self.read_hotkey_reply(),
    Message::Menu(global)=>{self.context=None;self.menu=if self.menu==Some(global){None}else{Some(global)};},
@@ -663,8 +685,25 @@ fn clipboard_icon()->Option<iced::window::Icon>{
   let i=(y*32+x)*4;rgba[i..i+4].copy_from_slice(&c);
  }}iced::window::icon::from_rgba(rgba,32,32).ok()
 }
+// One redraw notification only. No recurring animation or timer.
+#[cfg(not(feature="candidate"))]
+fn first_frame()->iced::Subscription<Message>{
+ use std::sync::atomic::{AtomicBool,Ordering};
+ static SEEN:AtomicBool=AtomicBool::new(false);
+ if !storage::lab_startup::enabled()||SEEN.load(Ordering::Relaxed){return iced::Subscription::none();}
+ iced::event::listen_raw(|event,_,_|{
+  if let iced::Event::Window(iced::window::Event::RedrawRequested(_))=event{
+   if !SEEN.swap(true,Ordering::Relaxed){
+    storage::lab_startup::mark("redraw",0);
+    return Some(Message::StartupFrame);
+   }
+  }
+  None
+ })
+}
 fn main()->iced::Result{
  if !storage::allowed(){std::process::exit(2);}
+ #[cfg(not(feature="candidate"))]storage::lab_startup::mark("main",0);
  let path=PathBuf::from(std::env::var_os("APPSHELF_ICED_LAB_DB").expect("parent path"));
  if !storage::data_path(&path){std::process::exit(2);}
  // An inherited anonymous pipe is held open by the parent; EOF also ends UI on parent crash.
@@ -675,9 +714,11 @@ fn main()->iced::Result{
   }std::process::exit(0);});
  }else{std::thread::spawn(||{let mut input=std::io::stdin().lock();let mut b=[0u8;1];let _=input.read(&mut b);std::process::exit(0);});}
  let quick=std::env::args().any(|s|s=="--quick");let settings=std::env::args().any(|s|s=="--settings");let viewer=std::env::args().any(|s|s=="--viewer");let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
+ #[cfg(not(feature="candidate"))]storage::lab_startup::mark("iced",0);
  iced::application(App::title,App::update,App::view).theme(App::theme)
   .window(iced::window::Settings{size:iced::Size::new(prefs.width,prefs.height),icon:clipboard_icon(),exit_on_close_request:false,..Default::default()})
   .subscription(|a|iced::Subscription::batch([
+   #[cfg(not(feature="candidate"))]first_frame(),
    iced::time::every(Duration::from_secs(2)).map(|_|Message::Tick),
    if (a.settings&&(a.hotkey_pending||a.record_pending||a.privacy_pending))||a.manager_pending.pending(){iced::time::every(Duration::from_millis(50)).map(|_|Message::PollSettingsReply)}else{iced::Subscription::none()},
    iced::window::resize_events().map(|(_,s)|Message::Resized(s)),
@@ -708,9 +749,18 @@ fn main()->iced::Result{
     }
    })
   ]))
-  .run_with(move ||(App::new(),if quick{iced::widget::text_input::focus(search_id())}else{Task::none()}))
+  .run_with(move ||{
+   #[cfg(not(feature="candidate"))]storage::lab_startup::mark("init",0);
+   let app=App::new();
+   #[cfg(not(feature="candidate"))]storage::lab_startup::mark("page",app.range().len());
+   (app,if quick{iced::widget::text_input::focus(search_id())}else{Task::none()})
+  })
 }
 
+
+#[cfg(all(test,not(feature="candidate")))]
+#[path="../../tests/history_startup/mod.rs"]
+mod history_startup;
 
 #[cfg(test)]mod tests{
  use super::*;

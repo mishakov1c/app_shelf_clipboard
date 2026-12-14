@@ -74,6 +74,7 @@ fn activate_until(process:u32,prefix:&str,origin:Origin,budget:Duration,cancel:O
  let until=Instant::now()+budget;
  let mut configured=null_mut();
  let mut attempted:Option<Instant>=None;
+ #[cfg(not(feature="candidate"))]let mut observed=false;
  loop{
   if cancel.is_some_and(|c|c.load(Ordering::Acquire)){return Err("UI activation cancelled".into());}
   let h=locate(process,prefix);
@@ -93,7 +94,10 @@ fn activate_until(process:u32,prefix:&str,origin:Origin,budget:Duration,cancel:O
     }
     configured=h;attempted=None;
    }
-   match step(IsWindowVisible(h)!=0,IsIconic(h)!=0,GetForegroundWindow()==h){
+   let phase=step(IsWindowVisible(h)!=0,IsIconic(h)!=0,GetForegroundWindow()==h);
+   #[cfg(not(feature="candidate"))]
+   if !observed&&phase!=Step::Restore{crate::lab_startup::mark("visible",0);observed=true;}
+   match phase{
     Step::Restore=>{ShowWindowAsync(h,9);}
     Step::Done=>return Ok(Activation::Foreground),
     Step::Activate=>{
