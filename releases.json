@@ -3,6 +3,26 @@
   "repository": "mishakov1c/app_shelf_clipboard",
   "releases": [
     {
+      "tag_name": "v0.5.7",
+      "body": "# ClipboardPlugin 0.5.7\r\n\r\n## Русский\r\n\r\n- История с изображениями открывается быстрее. Сначала загружаются миниатюры видимых записей и небольшой запас для прокрутки. Остальные подгружаются по мере просмотра.\r\n- Выбранное изображение остаётся в исходном разрешении. Формат базы, содержимое истории, настройки и быстрый доступ не менялись. После закрытия окна процесс интерфейса завершается.\r\n- В тесте на Windows с 5000 записями и 20 изображениями на первой странице время от команды открытия до отклика окна сократилось с 337 до 208 мс. Это медиана пяти повторных открытий на синтетических данных. На вашем ПК результат может отличаться.\r\n- Установите поверх 0.5.6 и снова включите плагин в AppShelf. Проверьте открытие истории, прокрутку списка и предпросмотр изображений.\r\n\r\n## English\r\n\r\n- History with images opens faster. Only thumbnails for the visible area and a small scroll margin load initially. The rest load as you scroll.\r\n- The selected image retains its native resolution. History data, database format, settings and Quick Access are unchanged. Closing the window still exits the UI process.\r\n- On a Windows runner with 5,000 synthetic entries and 20 images on the first page, time from the open command to a responsive window fell from 337 to 208 ms (median of five reopens). Your results may vary.\r\n- Install over 0.5.6 and re-enable the plugin in AppShelf. Check history startup, scrolling and image preview.\r\n\nSource commit: 0c4ee6de1da8dde9ef76ff147f8b9b550fd6b883\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49264619328\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.7.asplugin",
+          "size": 4646491,
+          "digest": "sha256:a12078f539214be6f35e9da87d5c241870b7275f987cecb374d6a3657312c127",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.7/ClipboardPlugin-0.5.7.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:1bf6dd8477e80f845d095fcf27c4db52dc8e37d5ffe2fa096d17bd1c880f6dcb",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.7/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.5.6",
       "body": "# ClipboardPlugin 0.5.6\n\n## Русский\n- Исправление предпросмотра многострочного текста: табуляции отображаются четырёхпозиционными отступами, CRLF и CR преобразуются в LF только для отображения; включена полноценная обработка Unicode-шрифтов.\n- Сохраняются ширина панели, перенос длинных строк и выбор обычного/моноширинного шрифта.\n- Исходные данные истории, копирование и вставка, RDP и изображения не менялись.\n- Добавлены регрессии на код 1С с табуляциями, смешанные окончания строк, длинный текст и сохранность байтов. Визуальная проверка пользователем 02.12.2026 пройдена. Длительные замеры ресурсов отложены. Установить поверх 0.5.5 и явно включить плагин.\n\n## English\n- Display-only tab expansion to four-character stops and CRLF/CR normalization; advanced Unicode shaping for multiline text preview.\n- Full-width wrapping and persisted proportional/monospace font selection retained. Original history bytes, copy/paste, RDP and images unchanged.\n- Regression tests for Cyrillic code, tabs, mixed line endings, long lines and exact stored bytes. Desktop rendering accepted by the user on 2026-12-02. Extended resource measurements deferred. Install over 0.5.5 and enable explicitly.\n\nAccepted source: e538f290edc0804ee7ea4b6ad39b608c4668fe0a\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46794065983\n\nStable promotion: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/46901617418\n",
       "draft": false,
