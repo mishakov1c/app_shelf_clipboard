@@ -3,6 +3,26 @@
   "repository": "mishakov1c/app_shelf_clipboard",
   "releases": [
     {
+      "tag_name": "v0.5.9",
+      "body": "# ClipboardPlugin 0.5.9\r\n\r\n## Русский\r\n\r\n- Настройки стали компактнее: если хватает ширины, оба сочетания клавиш стоят рядом, а статус записи и кнопка паузы делят следующую строку. На узком экране элементы перестраиваются.\r\n- Полоса прокрутки появляется только при нехватке высоты и больше не перекрывает «Сохранить». Диагностика раскрывается по кнопке или Ctrl+D.\r\n\r\n## English\r\n\r\n- Settings are more compact. The two shortcuts sit side by side, with recording status and its control on the next row. Both rows reflow in narrow windows.\r\n- The scrollbar now appears only on actual overflow, clear of Save. Expand diagnostics with its button or Ctrl+D.\r\n\nSource commit: 2a5f4e1c90a657ade51e317066da9793eb9b7be2\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49285258949\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.9.asplugin",
+          "size": 4655714,
+          "digest": "sha256:ff66f16b00eee5f2bf63fb91c7b2dd5ef2ac64eec6561cb83d296d9682d200a8",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.9/ClipboardPlugin-0.5.9.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:53c80f6e5b33dd8329290039a7cb0eafaa9b117ba68d762fa3bffa0df6df29d2",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.9/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.5.8",
       "body": "# ClipboardPlugin 0.5.8\r\n\r\n## Русский\r\n\r\n- В «Истории буфера» и «Быстром доступе» у кнопки «Обновить» теперь одна круговая стрелка вместо двух. Действие кнопки и подсказка остались прежними.\r\n- Установите обновление поверх текущей версии, затем снова включите плагин в AppShelf. Удалять плагин или очищать историю не нужно. Формат данных и настройки не менялись.\r\n\r\n## English\r\n\r\n- In Clipboard history and Quick access, the Refresh button now shows a single circular arrow instead of two. Its action and tooltip are unchanged.\r\n- Update in place and then re-enable the plugin in AppShelf. No need to uninstall or clear history. The data format and settings are unchanged.\r\n\nSource commit: 595b5be47b71310459b64aae091d28d85a9c016e\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49274904569\n",
       "draft": false,
