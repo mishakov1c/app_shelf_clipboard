@@ -304,7 +304,7 @@ try{
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
  if($CandidateOnly){
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.8';locale='en-US';dataDirectory=$root})
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.9';locale='en-US';dataDirectory=$root})
   [void](Request 'startBackground')
   $db=Join-Path $root 'history.sqlite'
   if(-not(Test-Path $db)){throw 'Enabled candidate did not start recording'}
@@ -340,7 +340,7 @@ try{
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.8';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.9';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-CANDIDATE-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 2;CloseUI $u
   if((Request 'getWidgets').widgets[0].elements[0].label -cne 'Paused'){throw 'Pause lost on restart'}
@@ -354,7 +354,7 @@ try{
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate restart shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate settings orphan'};$s.Dispose();$p.Dispose()
   $script:id=0;$p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
-  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.8';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
+  [void](Request 'hello' @{pluginId='mishakov1c.clipboard';pluginVersion='0.5.9';locale='en-US';dataDirectory=$root});[void](Request 'startBackground')
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AUTO-RESTART');Start-Sleep -Milliseconds 600
   $u=OpenHistory 4;CloseUI $u
   # Actual package keyboard paste: isolated test writer only.
@@ -393,8 +393,23 @@ try{
   $s0=Request 'settings';$children.Add([int]$s0.uiPid);$s=WaitWindow $s0.uiPid 'ClipboardPlugin — Настройки'
   & (Join-Path $PSScriptRoot 'tests/CompactSettings.ps1') -Child $s -Data $root -OutputFolder $reportPath
   Record 'candidate settings: real fit, separate scroll gutter, diagnostic wheel, Tab and save' 1 'pass'
+  # Write the default History binding through the real keyboard handler.
+  Start-Sleep -Milliseconds 1800
+  $settingsHandle=[IntegratedWindow]::FindVisibleWindow([uint32]$s.Id,'ClipboardPlugin — Настройки')
+  if($settingsHandle -eq [IntPtr]::Zero -or [IntegratedWindow]::GetForegroundWindow() -ne $settingsHandle){throw 'Lost RU settings foreground'}
+  [IntegratedWindow]::Chord(0x74,$false)
+  $sw=[Diagnostics.Stopwatch]::StartNew()
+  while(-not (Test-Path (Join-Path $root 'history-hotkey.json')) -and $sw.ElapsedMilliseconds -lt 5000){Start-Sleep -Milliseconds 50}
+  if((Get-Content -Raw (Join-Path $root 'history-hotkey.json')|ConvertFrom-Json) -ne 0x48){throw 'History binding missing'}
+  if((Get-Content -Raw (Join-Path $root 'hotkey.json')|ConvertFrom-Json) -ne 0x4A){throw 'Quick binding changed'}
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate RU settings shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate RU settings orphan'}
+  # Snapshot the closed synthetic CI profile, outside uploaded reports.
+  $fixture=Join-Path $env:RUNNER_TEMP 'clipboard-upgrade-synthetic'
+  [void](New-Item -ItemType Directory -Path $fixture -ErrorAction Stop)
+  foreach($name in @('history.sqlite','privacy.json','hotkey.json','history-hotkey.json')){
+   Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $fixture $name)
+  }
   $s.Dispose()
   return
  }
