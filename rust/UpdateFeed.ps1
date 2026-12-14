@@ -7,7 +7,7 @@ $hash=(Get-FileHash -Algorithm SHA256 $Package).Hash.ToLowerInvariant()
 $size=(Get-Item $Package).Length
 $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $Package).Path)
 try{$reader=[IO.StreamReader]::new($archive.GetEntry('plugin.json').Open());try{$m=$reader.ReadToEnd()|ConvertFrom-Json}finally{$reader.Dispose()}}finally{$archive.Dispose()}
-if($m.id -cne 'mishakov1c.clipboard' -or $m.version -cne '0.5.6' -or $m.update.provider -cne 'github' -or $m.update.repository -cne 'mishakov1c/app_shelf_clipboard'){throw 'Update manifest mismatch'}
+if($m.id -cne 'mishakov1c.clipboard' -or $m.version -cne '0.5.7' -or $m.update.provider -cne 'github' -or $m.update.repository -cne 'mishakov1c/app_shelf_clipboard'){throw 'Update manifest mismatch'}
 $provider=New-Object Microsoft.CSharp.CSharpCodeProvider
 try{
  $harness=@'
@@ -27,13 +27,17 @@ public static class FeedTest {
   var choices=AppUpdate.SelectPluginReleasesFromJson(feed,repo,"0.5.1");
   if(choices.Length!=1||choices[0].Version!="0.5.2"||choices[0].Asset!="ClipboardPlugin-0.5.2.asplugin"||choices[0].Sha256.ToLowerInvariant()!=digest||!choices[0].Preview)throw new Exception("Canonical release selection failed");
   if(AppUpdate.SelectPluginReleasesFromJson(feed,repo,"0.5.2").Length!=0)throw new Exception("Same/old/experimental release offered");
-  string next=Release(repo,"v0.5.6","ClipboardPlugin-0.5.6.asplugin",digest,size,true);
-  string previous=Release(repo,"v0.5.5","ClipboardPlugin-0.5.5.asplugin",digest,size,false);
-  string stable=Release(repo,"v0.5.6","ClipboardPlugin-0.5.6.asplugin",digest,size,false);
-  var stableChoices=AppUpdate.SelectPluginReleasesFromJson("["+previous+","+stable+"]",repo,"0.5.5");
-  if(stableChoices.Length!=1||stableChoices[0].Version!="0.5.6"||stableChoices[0].Preview)throw new Exception("Stable candidate selection failed");
+  string next=Release(repo,"v0.5.7","ClipboardPlugin-0.5.7.asplugin",digest,size,true);
+  string previous=Release(repo,"v0.5.6","ClipboardPlugin-0.5.6.asplugin",digest,size,false);
+  string stable=Release(repo,"v0.5.7","ClipboardPlugin-0.5.7.asplugin",digest,size,false);
+  var stableChoices=AppUpdate.SelectPluginReleasesFromJson("["+previous+","+stable+"]",repo,"0.5.6");
+  if(stableChoices.Length!=1||stableChoices[0].Version!="0.5.7"||stableChoices[0].Preview)throw new Exception("Stable candidate selection failed");
   var update=AppUpdate.SelectPluginReleasesFromJson("["+old+","+experimental+","+current+","+next+"]",repo,"0.5.2");
-   if(update.Length!=1||update[0].Version!="0.5.6")throw new Exception("Future canonical update selection failed");
+   if(update.Length!=1||update[0].Version!="0.5.7")throw new Exception("Future canonical update selection failed");
+  string fromStable="["+previous+","+next+"]";
+  var preview=AppUpdate.SelectPluginReleasesFromJson(fromStable,repo,"0.5.6");
+  if(preview.Length!=1||preview[0].Version!="0.5.7"||!preview[0].Preview||preview[0].Asset!="ClipboardPlugin-0.5.7.asplugin"||preview[0].Sha256.ToLowerInvariant()!=digest||preview[0].Size!=size)throw new Exception("Preview from stable 0.5.6 missing or mismatched");
+  if(AppUpdate.SelectPluginReleasesFromJson(fromStable,repo,"0.5.7").Length!=0)throw new Exception("Installed preview offered again");
   Console.WriteLine("PASS actual AppShelf release selection: canonical ID feed, historic preview ignored, future version selected");
  }
 }
