@@ -29,6 +29,7 @@ fn panes(ratio:f32)->pane_grid::State<bool>{pane_grid::State::with_configuration
 fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json"}else if quick{"quick.json"}else{"manager.json"}}
 fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if quick{460.0}else{900.0},height:if quick{500.0}else{600.0},split:split_default(),monospace:false};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&p.split.is_finite()&&(0.28..=0.72).contains(&p.split)&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
 const PAGE:usize=100;
+#[path="ui/history_thumbnails.rs"]mod history_thumbnails;
 fn color(r:u8,g:u8,b:u8)->Color{Color::from_rgb8(r,g,b)}
 fn app_theme()->Theme{
  Theme::custom("AppShelf dark".into(),iced::theme::Palette{
@@ -129,11 +130,11 @@ fn pick_menu_style(_: &Theme)->iced::widget::overlay::menu::Style{
 }
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
-struct App{menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:std::collections::HashMap<i64,image::Handle>,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
+struct App{menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:history_thumbnails::Thumbnails,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
 #[derive(Debug,Clone)]enum Message{
  #[cfg(not(feature="candidate"))]StartupFrame,
- PollSettingsReply,Menu(bool),HistoryHotkey(u32),HistoryShortcut(u32),OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,ToggleMonospace,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
+ HistoryViewport(f32,f32,f32),PollSettingsReply,Menu(bool),HistoryHotkey(u32),HistoryShortcut(u32),OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,ToggleMonospace,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool)}
 impl App{
  fn new()->Self{
   let args:Vec<String>=std::env::args().collect();
@@ -294,7 +295,10 @@ impl App{
    }
    #[cfg(not(feature="candidate"))]
    if storage::lab_startup::enabled(){storage::lab_startup::mark("headers",self.range().filter(|&i|!self.rows[i].format_names.is_empty()).count());}
-   for i in self.range(){let r=&self.rows[i];if (self.quick||self.show_preview)&&!self.settings&&r.formats&8!=0{if let Ok(d)=s.detail_key(&r.key){if let Some(rgba)=d.rgba{self.thumbs.insert(r.id,image::Handle::from_rgba(storage::THUMB_WIDTH,storage::THUMB_HEIGHT,rgba));}}}}
+   if (self.quick||self.show_preview)&&!self.settings{
+    let page=self.range();
+    self.thumbs.prime(&s,&self.rows[page],self.quick,self.prefs.height);
+   }
   }
   #[cfg(not(feature="candidate"))]storage::lab_startup::mark("thumbs",self.thumbs.len());
   self.select(self.rows.get(self.page*PAGE).map(|r|r.id));
@@ -388,6 +392,12 @@ impl App{
   match m{
    #[cfg(not(feature="candidate"))]Message::StartupFrame=>storage::lab_startup::mark("interactive",self.error.is_empty() as usize),
    Message::HistoryHotkey(key)=>self.set_hotkey(key,true),Message::HistoryShortcut(n)=>{if self.settings{if let Some(key)=HOTKEYS.get(n as usize){self.set_hotkey(*key,true);}}},
+   Message::HistoryViewport(top,height,content)=>{
+    if self.show_preview&&!self.quick&&!self.settings&&!self.viewer{
+     let page=self.range();
+     self.thumbs.observe(&self.path,&self.rows[page],top,height,content);
+    }
+   },
    Message::PollSettingsReply=>self.read_hotkey_reply(),
    Message::Menu(global)=>{self.context=None;self.menu=if self.menu==Some(global){None}else{Some(global)};},
    Message::OpenSettings=>{self.menu=None;self.manager_request(0x106)},Message::QuickViewport(v)=>{if self.quick{self.quick_offset=v.absolute_offset().y;self.quick_height=v.bounds().height;}},
@@ -412,9 +422,14 @@ impl App{
    Message::Flag(k,a,v)=>{self.context=None;self.confirm=None;self.modify(k,a,v);},
    Message::Ask(c)=>{self.menu=None;self.context=None;self.confirm=Some(c)},Message::Cancel=>self.confirm=None,
    Message::Apply=>{if let Some(c)=self.confirm.take(){match c{Confirm::Delete(k)=>self.modify(k,2,false),Confirm::Clear(all)=>self.modify([0;32],if all{4}else{3},false)}}},
-   Message::Format(f)=>self.choose(f),Message::ToggleMonospace=>{if !self.settings&&!self.quick&&!self.viewer&&self.preview.is_none()&&self.detail.is_some(){self.prefs.monospace=!self.prefs.monospace;self.dirty=true;self.persist();}},Message::TogglePreview=>{self.show_preview=!self.show_preview;self.dirty=true;self.persist();self.load_page();},
+   Message::Format(f)=>self.choose(f),Message::ToggleMonospace=>{if !self.settings&&!self.quick&&!self.viewer&&self.preview.is_none()&&self.detail.is_some(){self.prefs.monospace=!self.prefs.monospace;self.dirty=true;self.persist();}},Message::TogglePreview=>{self.thumbs=Default::default();self.show_preview=!self.show_preview;self.dirty=true;self.persist();self.load_page();},
    Message::Tick=>{if self.viewer{if self.check_revision(){if let Some(key)=self.viewer_key{if self.watch.as_ref().is_none_or(|s|s.part_names(&key).is_err()){return iced::window::get_latest().and_then(iced::window::close);}}}return Task::none();}if self.viewer_child.as_mut().is_some_and(|c|matches!(c.try_wait(),Ok(Some(_)))){self.viewer_child=None;}self.persist();if self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}self.read_hotkey_reply();if self.manager_link{self.manager_request(0x107);}},
-   Message::Resized(s)=>{if (340.0..=2400.0).contains(&s.width)&&(300.0..=1600.0).contains(&s.height)&&(self.prefs.width!=s.width||self.prefs.height!=s.height){self.prefs.width=s.width;self.prefs.height=s.height;self.dirty=true;self.recompute_pan();}},
+   Message::Resized(s)=>{
+    if self.show_preview&&!self.quick&&!self.settings&&!self.viewer{
+     let page=self.range();
+     self.thumbs.resized(&self.path,&self.rows[page],s.height);
+    }
+    if (340.0..=2400.0).contains(&s.width)&&(300.0..=1600.0).contains(&s.height)&&(self.prefs.width!=s.width||self.prefs.height!=s.height){self.prefs.width=s.width;self.prefs.height=s.height;self.dirty=true;self.recompute_pan();}},
    Message::Move(d)=>{if !self.settings&&self.confirm.is_none()&&!self.rows.is_empty(){let i=self.selected.and_then(|id|self.rows.iter().position(|r|r.id==id)).unwrap_or(0);let next=(i as i32+d).clamp(0,self.rows.len() as i32-1) as usize;if next/PAGE!=self.page{self.page=next/PAGE;self.load_page();}self.last_click=None;self.select(Some(self.rows[next].id));if self.quick{let y=next as f32*59.0;let offset=if y<self.quick_offset{y}else if y+54.0>self.quick_offset+self.quick_height{(y+54.0-self.quick_height).max(0.0)}else{self.quick_offset};if offset!=self.quick_offset{self.quick_offset=offset;return scrollable::scroll_to(scrollable::Id::new("quick-list"),scrollable::AbsoluteOffset{x:0.0,y:offset});}}}},
    Message::FocusSearch=>{if !self.settings{return iced::widget::text_input::focus(search_id());}},
    Message::PinSelected=>{if !self.settings&&!self.quick&&self.confirm.is_none(){if let Some(r)=self.rows.iter().find(|r|Some(r.id)==self.selected){let (k,v)=(r.key,!r.pinned);self.modify(k,0,v);}}},
@@ -575,7 +590,7 @@ impl App{
   header=header.push(history_menu);
    let names=[self.t("Всё","All"),self.t("Текст (TXT)","Text (TXT)"),self.t("Изображения","Images"),self.t("Файлы","Files"),self.t("Избранное","Favorites"),self.t("Закреплённые","Pinned"),self.t("Ссылки","Links"),"HTML","RTF"];
   let filters=iced::widget::pick_list(names.to_vec(),Some(names[self.filter]),move |label|Message::Filter(names.iter().position(|s|*s==label).unwrap_or(0))).style(pick_style).menu_style(pick_menu_style);
-  let mut rows=Column::new().spacing(4);
+  let mut rows=Column::new().spacing(history_thumbnails::GAP);
   for i in self.range(){let r=&self.rows[i];
    let thumb:Element<'_,Message>=if let Some(handle)=self.thumbs.get(&r.id){image(handle.clone()).width(52).height(40).into()}else{container(text(self.kind(&r.kind)).size(11)).width(52).height(40).center_x(52).center_y(40).into()};
    let name=if r.title=="Image"&&r.kind=="image"{self.kind("image")}else{r.title.as_str()};
@@ -585,7 +600,7 @@ impl App{
     let mut meta=row![format_meta].spacing(4).align_y(iced::Alignment::Center);
    if r.pinned{meta=meta.push(icon(Icon::Pin,ICON_BLUE,12.));}if r.favorite{meta=meta.push(icon(Icon::Star,ICON_GOLD,12.));}
    let label=column![text(name).size(14),meta].spacing(3);
-   let entry=button(row![thumb,label].spacing(8).align_y(iced::Alignment::Center)).width(Length::Fill).height(54).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){selected_button}else{normal_button});
+   let entry=button(row![thumb,label].spacing(8).align_y(iced::Alignment::Center)).width(Length::Fill).height(history_thumbnails::ROW_HEIGHT).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){selected_button}else{normal_button});
    rows=rows.push(iced::widget::mouse_area(entry).on_right_press(Message::RowMenu(r.id)));
    if self.context==Some(r.id){
     let mut actions=Column::new().spacing(4)
@@ -598,7 +613,9 @@ impl App{
     rows=rows.push(container(actions).padding(6).width(Length::Fill).style(panel_style));
    }
   }
-  let list=container(scrollable(rows).height(Length::Fill)).padding(6).width(Length::Fill).height(Length::Fill).style(panel_style);
+  let list=scrollable(rows).height(Length::Fill);
+  let list=if self.show_preview{list.on_scroll(|v|Message::HistoryViewport(v.absolute_offset().y,v.bounds().height,v.content_bounds().height))}else{list};
+  let list=container(list).padding(6).width(Length::Fill).height(Length::Fill).style(panel_style);
   let mut preview=column![].spacing(8).width(Length::Fill).height(Length::Fill);
   if let Some(r)=self.selected.and_then(|id|self.rows.iter().find(|r|r.id==id)){
    let mut tools=row![text(self.t("Предпросмотр","Preview")).size(17).width(Length::Fill),
@@ -752,6 +769,7 @@ fn main()->iced::Result{
   .run_with(move ||{
    #[cfg(not(feature="candidate"))]storage::lab_startup::mark("init",0);
    let app=App::new();
+   #[cfg(not(feature="candidate"))]storage::lab_startup::mark("initial_height",app.prefs.height.ceil() as usize);
    #[cfg(not(feature="candidate"))]storage::lab_startup::mark("page",app.range().len());
    (app,if quick{iced::widget::text_input::focus(search_id())}else{Task::none()})
   })

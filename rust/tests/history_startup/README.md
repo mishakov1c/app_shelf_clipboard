@@ -17,6 +17,11 @@ timers. The opt-in markers and this test are excluded from candidate builds.
   window belonging to the reported PID. Invoke again without closing and verify
   the same PID and HWND. Close only that window, verify its process exits, and
   repeat five times. First launch per profile is not a cold OS boot.
+* The paired test uses separate byte-identical profiles on the same runner.
+  It alternates the order of the old eager strategy and the viewport strategy,
+  checks exact initial counts, and separately scrolls through every thumbnail
+  and compares the pixels with eager decoding. decoded_count is a count, not
+  a duration. All other numbers are times.
 * Filter the Windows UI test log for CB001. first_us is the first launch;
   reopen_median5_us is the per-metric median of the five fresh UI processes
   for the same running host. reactivate is a separate invoke while already

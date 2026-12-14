@@ -33,3 +33,9 @@ pub fn mark(stage: &'static str, count: usize) {
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
 }
+
+// Reproduce the old eager strategy in the lab only for a paired comparison
+// on the same runner. The production binary never consults this variable.
+pub fn eager() -> bool {
+    enabled() && std::env::var("APPSHELF_LAB_TIMING_EAGER").as_deref() == Ok("1")
+}

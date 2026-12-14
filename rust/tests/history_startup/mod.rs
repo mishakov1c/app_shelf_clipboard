@@ -23,19 +23,19 @@ struct Host {
     replies: Receiver<Value>,
     marks: Receiver<(String, u64, usize)>,
     sequence: u32,
+    eager: bool,
 }
 
 impl Host {
-    fn start(dir: &Path) -> Self {
-        let exe = std::env::current_exe().unwrap();
-        let host = exe
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("clipboard_integrated_host.exe");
+    fn start(dir: &Path, eager: bool) -> Self {
+        // Cargo's test binary layout differs between toolchain versions.
+        // CI builds both *lab* binaries here, never in target/production.
+        let host = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/release/clipboard_integrated_host.exe");
+        assert!(host.is_file() && host.with_file_name("clipboard_integrated_ui.exe").is_file());
         let mut child = Command::new(host)
             .env("APPSHELF_LAB_TIMING", "CB001")
+            .env("APPSHELF_LAB_TIMING_EAGER", if eager { "1" } else { "0" })
             .env("APPSHELF_LAB_OWNER", std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -90,6 +90,7 @@ impl Host {
             replies,
             marks,
             sequence: 0,
+            eager,
         };
         this.call(
             json!({"method":"hello","pluginId":"mishakov1c.clipboard.icedlab",
@@ -158,7 +159,15 @@ impl Host {
         assert_eq!(m["rows"].1, n);
         assert_eq!(m["headers"].1, n.min(super::PAGE));
         assert_eq!(m["page"].1, n.min(super::PAGE));
-        assert_eq!(m["thumbs"].1, if mixed { fixtures::IMAGES } else { 0 });
+        let visible = m["initial_height"].1.div_ceil(58) + 1;
+        let expected = if !mixed {
+            0
+        } else if self.eager {
+            fixtures::IMAGES
+        } else {
+            visible.div_ceil(5)
+        };
+        assert_eq!(m["thumbs"].1, expected);
         assert_eq!(
             m["selected"].1,
             if mixed {
@@ -185,6 +194,7 @@ impl Host {
             thread::sleep(Duration::from_millis(10));
         }
         Sample::from([
+            ("decoded_count", m["thumbs"].1 as u64),
             ("ipc_in", t("dispatch") - start),
             ("ipc_out", reply_at - t("active")),
             ("spawn_call", t("spawned") - t("spawn")),
@@ -281,30 +291,129 @@ fn history_opens_from_indicator_and_closes_between_samples() {
         let path = dir.join("lab-history.sqlite");
         assert!(clipboard_integrated_lab::lab_data_path(&path));
         fixtures::prepare(&path, rows, mixed);
-        let mut host = Host::start(&dir);
-        let first = host.open(rows, mixed);
-        let images = if mixed { fixtures::IMAGES } else { 0 };
-        println!("CB001 rows={rows} images={images} first_us {first:?}");
-        let mut repeated: Vec<_> = (0..5).map(|_| host.open(rows, mixed)).collect();
-        let median: Sample = first
-            .keys()
-            .map(|&name| {
-                repeated.sort_by_key(|s| s[name]);
-                (name, repeated[2][name])
-            })
-            .collect();
-        println!("CB001 rows={rows} images={images} reopen_median5_us {median:?}");
-        host.call(json!({"method":"shutdown"}));
-        let end = Instant::now() + LIMIT;
-        loop {
-            if let Some(status) = host.child.try_wait().unwrap() {
-                assert!(status.success());
-                break;
+        let peer = dir.join("viewport");
+        std::fs::create_dir(&peer).unwrap();
+        std::fs::copy(&path, peer.join("lab-history.sqlite")).unwrap();
+
+        // Same runner, byte-identical initial DBs and alternating order.
+        // Each host stays idle while the other's window is open.
+        let mut hosts = [Host::start(&dir, true), Host::start(&peer, false)];
+        let mut samples = [Vec::new(), Vec::new()];
+        for i in 0..6 {
+            for side in [i % 2, 1 - i % 2] {
+                samples[side].push(hosts[side].open(rows, mixed));
             }
-            assert!(Instant::now() < end, "host shutdown timeout");
-            thread::sleep(Duration::from_millis(10));
         }
-        drop(host);
+        let images = if mixed { fixtures::IMAGES } else { 0 };
+        for (strategy, mut runs) in ["eager", "viewport"].into_iter().zip(samples) {
+            let first = runs.remove(0);
+            let median: Sample = first
+                .keys()
+                .map(|&name| {
+                    runs.sort_by_key(|s| s[name]);
+                    (name, runs[2][name])
+                })
+                .collect();
+            println!("CB001 {strategy} rows={rows} images={images} first_us {first:?}");
+            println!("CB001 {strategy} rows={rows} images={images} reopen_median5_us {median:?}");
+        }
+        for host in &mut hosts {
+            host.call(json!({"method":"shutdown"}));
+            let end = Instant::now() + LIMIT;
+            loop {
+                if let Some(status) = host.child.try_wait().unwrap() {
+                    assert!(status.success());
+                    break;
+                }
+                assert!(Instant::now() < end, "host shutdown timeout");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        drop(hosts);
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn scroll_preserves_selection_pixels_and_full_page_access() {
+    use super::{App, Message, PAGE};
+    use clipboard_integrated_lab::{preview, Store};
+    use iced::widget::image::Handle;
+
+    assert!(lab_allowed());
+    let dir = Path::new(&std::env::var_os("RUNNER_TEMP").unwrap()).join(format!(
+        "cb001-scroll-{}-{}",
+        std::process::id(),
+        now_ms()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("lab-history.sqlite");
+    assert!(clipboard_integrated_lab::lab_data_path(&path));
+    fixtures::prepare(&path, 500, true);
+    {
+        let mut app = App::with_path(path.clone(), true, false, false);
+        assert!(app.error.is_empty());
+        assert_eq!(app.rows.len(), 500);
+        assert_eq!(app.thumbs.len(), 3);
+        assert!(app.rows[..PAGE].iter().all(|r| !r.format_names.is_empty()));
+        let initial = app.selected_key().unwrap();
+        let db = Store::readonly(&path).unwrap().unwrap();
+        let original = db.parts(&initial).unwrap();
+        let (w, h, full) = preview::png_rgba(&original[0].data).unwrap();
+        let Some(Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        }) = &app.preview
+        else {
+            panic!("missing selected preview")
+        };
+        assert_eq!((*width, *height), (w, h));
+        assert!(pixels.as_ref() == full.as_slice());
+
+        let first = app.thumbs.get(&app.rows[0].id).unwrap().id();
+        for top in (0..100).step_by(5) {
+            drop(app.update(Message::HistoryViewport(
+                (top as f32 * 58.).min(5336.),
+                460.,
+                5796.,
+            )));
+        }
+        assert_eq!(app.thumbs.len(), fixtures::IMAGES);
+        assert_eq!(app.thumbs.get(&app.rows[0].id).unwrap().id(), first);
+        assert_eq!(app.selected_key(), Some(initial));
+        for row in app.rows[..PAGE].iter().filter(|r| r.formats & 8 != 0) {
+            let expected = db.detail_key(&row.key).unwrap().rgba.unwrap();
+            let Some(Handle::Rgba { pixels, .. }) = app.thumbs.get(&row.id) else {
+                panic!("missing row image")
+            };
+            assert!(pixels.as_ref() == expected.as_slice());
+        }
+        drop(app.update(Message::Page(1)));
+        assert_eq!(app.thumbs.len(), 0);
+        assert_eq!(app.page, 1);
+        drop(app.update(Message::Page(-1)));
+        assert!(app.thumbs.get(&app.rows[95].id).is_some());
+        assert_eq!(app.selected_key(), Some(initial));
+        drop(app.update(Message::TogglePreview));
+        assert_eq!(app.thumbs.len(), 0);
+        drop(app.update(Message::Filter(2)));
+        drop(app.update(Message::TogglePreview));
+        assert_eq!(app.rows.len(), fixtures::IMAGES);
+        assert!(app.thumbs.len() < fixtures::IMAGES);
+        drop(app.update(Message::Resized(iced::Size::new(900., 1500.))));
+        assert_eq!(app.thumbs.len(), fixtures::IMAGES);
+        drop(app.update(Message::Move(19)));
+        assert_eq!(
+            app.detail.as_ref().unwrap().image_size,
+            Some(fixtures::SIZE)
+        );
+        assert!(app.error.is_empty());
+        let quick = App::with_path(path.clone(), true, false, true);
+        assert_eq!(quick.thumbs.len(), fixtures::IMAGES);
+        assert_eq!(db.count().unwrap(), 500);
+        assert!(db.parts(&initial).unwrap() == original);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
