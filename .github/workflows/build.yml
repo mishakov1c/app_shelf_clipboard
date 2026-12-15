@@ -32,8 +32,8 @@ jobs:
           RELEASE_COMMIT: ${{ github.event.head_commit.message }}
         run: |
           $m=Get-Content ../plugin.json -Raw | ConvertFrom-Json
-          if($m.version -cne '0.5.10' -or $m.id -cne 'mishakov1c.clipboard'){throw 'Manifest release identity mismatch'}
-          if(-not (Get-Content src/lib.rs -Raw).Contains('CANDIDATE_VERSION:&str="0.5.10"')){throw 'IPC version mismatch'}
+          if($m.version -cne '0.5.11' -or $m.id -cne 'mishakov1c.clipboard'){throw 'Manifest release identity mismatch'}
+          if(-not (Get-Content src/lib.rs -Raw).Contains('CANDIDATE_VERSION:&str="0.5.11"')){throw 'IPC version mismatch'}
           if(($env:RELEASE_COMMIT -like 'release-beta: ClipboardPlugin *') -and
              ($env:RELEASE_COMMIT -split '\r?\n')[0] -cne "release-beta: ClipboardPlugin $($m.version)"){throw 'Release commit mismatch'}
       - uses: actions/checkout@v5
@@ -131,14 +131,14 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Canonical build failed'}
           pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/production/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/candidate" -CandidateOnly
           if($LASTEXITCODE -ne 0){throw 'Canonical acceptance failed'}
-          $package=Join-Path $env:GITHUB_WORKSPACE 'artifacts/ClipboardPlugin-0.5.10.asplugin'
+          $package=Join-Path $env:GITHUB_WORKSPACE 'artifacts/ClipboardPlugin-0.5.11.asplugin'
           powershell -NoProfile -ExecutionPolicy Bypass -File tests/DiagnosticPackageSmoke.ps1 -Package $package
           if($LASTEXITCODE -ne 0){throw 'Packaged RU/EN IPC failed'}
           powershell -NoProfile -ExecutionPolicy Bypass -File tests/NativePackageAudit.ps1 -Package $package
           if($LASTEXITCODE -ne 0){throw 'Native package audit failed'}
-          $previous=Join-Path $env:RUNNER_TEMP 'ClipboardPlugin-0.5.9.asplugin'
+          $previous=Join-Path $env:RUNNER_TEMP 'ClipboardPlugin-0.5.10.asplugin'
           $profileFixture=Join-Path $env:RUNNER_TEMP 'clipboard-upgrade-synthetic'
-          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 120 --output $previous 'https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.9/ClipboardPlugin-0.5.9.asplugin'
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 120 --output $previous 'https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.10/ClipboardPlugin-0.5.10.asplugin'
           if($LASTEXITCODE -ne 0){throw 'Previous public preview unavailable'}
           powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests/HostPackageUpgrade.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package -PreviousPackage $previous -FixtureDirectory $profileFixture
           if($LASTEXITCODE -ne 0){throw 'Actual host package upgrade/reinstall failed'}
@@ -148,13 +148,13 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Actual AppShelf update selection failed'}
           $releaseDir=Join-Path $env:RUNNER_TEMP 'rust-preview-release'
           New-Item -ItemType Directory -Path $releaseDir | Out-Null
-          $name='ClipboardPlugin-0.5.10.asplugin'
+          $name='ClipboardPlugin-0.5.11.asplugin'
           $dest=Join-Path $releaseDir $name
           Copy-Item -LiteralPath $package -Destination $dest
           $hash=(Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
           if($hash -ne (Get-FileHash -Algorithm SHA256 $package).Hash.ToLowerInvariant()){throw 'Tested package copy differs'}
           "$hash  $name" | Set-Content -Encoding ascii (Join-Path $releaseDir 'SHA256SUMS.txt')
-          Copy-Item RELEASE-NOTES-0.5.10.md (Join-Path $releaseDir 'RELEASE-NOTES.md')
+          Copy-Item RELEASE-NOTES-0.5.11.md (Join-Path $releaseDir 'RELEASE-NOTES.md')
           Write-Host "Tested candidate SHA256: $hash"
       - name: Preserve resolved dependency lock
         if: always()
@@ -166,7 +166,7 @@ jobs:
       - name: Preserve tested preview package
         uses: actions/upload-artifact@v4
         with:
-          name: clipboard-rust-0.5.10
+          name: clipboard-rust-0.5.11
           path: ${{ runner.temp }}/rust-preview-release/
           if-no-files-found: error
           retention-days: 30
@@ -182,7 +182,7 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       (startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/fix/')) &&
-      github.event.head_commit.message == 'release-beta: ClipboardPlugin 0.5.10'
+      github.event.head_commit.message == 'release-beta: ClipboardPlugin 0.5.11'
     needs: integrated
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -197,13 +197,13 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: clipboard-rust-0.5.10
+          name: clipboard-rust-0.5.11
           path: release
       - name: Verify and publish only the tested candidate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.5.10
+          TAG: v0.5.11
         run: |
           set -euo pipefail
           cd release
@@ -211,12 +211,12 @@ jobs:
           sha256sum --strict -c SHA256SUMS.txt
           python3 - <<'PY'
           import json, zipfile
-          with zipfile.ZipFile("ClipboardPlugin-0.5.10.asplugin") as z:
+          with zipfile.ZipFile("ClipboardPlugin-0.5.11.asplugin") as z:
               assert sorted(z.namelist()) == sorted(["plugin.json", "bin/clipboard_integrated_host.exe", "bin/clipboard_integrated_ui.exe", "bin/LICENSE.txt"])
               assert z.testzip() is None
               m = json.loads(z.read("plugin.json"))
               assert m["id"] == "mishakov1c.clipboard"
-              assert m["version"] == "0.5.10" and m["apiVersion"] == 1
+              assert m["version"] == "0.5.11" and m["apiVersion"] == 1
               assert m["entryPoint"] == "bin/clipboard_integrated_host.exe"
               assert not m.get("backupFiles")
               assert m["update"] == {"provider":"github","repository":"mishakov1c/app_shelf_clipboard"}
@@ -227,9 +227,9 @@ jobs:
           refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')
           if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then echo "Tag already exists"; exit 1; fi
           printf '\nSource commit: %s\n\nCI: https://github.com/%s/actions/runs/%s\n' "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> RELEASE-NOTES.md
-          gh release create "$TAG" ClipboardPlugin-0.5.10.asplugin SHA256SUMS.txt \
+          gh release create "$TAG" ClipboardPlugin-0.5.11.asplugin SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false \
-            --title "ClipboardPlugin 0.5.10 — Pre-release" --notes-file RELEASE-NOTES.md
+            --title "ClipboardPlugin 0.5.11 — Pre-release" --notes-file RELEASE-NOTES.md
           mkdir verify
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verify
           cmp SHA256SUMS.txt verify/SHA256SUMS.txt
