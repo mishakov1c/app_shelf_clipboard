@@ -4,8 +4,8 @@ use clipboard_integrated_lab::{Row, Store, THUMB_HEIGHT, THUMB_WIDTH};
 use iced::widget::image;
 use std::{collections::HashMap, ops::Range, path::Path};
 
-pub(super) const ROW_HEIGHT: f32 = 54.0;
-pub(super) const GAP: f32 = 4.0;
+pub(super) const ROW_HEIGHT: f32 = 44.0;
+pub(super) const GAP: f32 = 2.0;
 const STRIDE: f32 = ROW_HEIGHT + GAP;
 
 #[derive(Default)]
@@ -131,7 +131,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(band(100, 0., 600., 0.), 0..12);
-        assert_eq!(band(100, 5336., 460., 5796.), 91..100);
+        assert_eq!(STRIDE, 46.);
+        assert_eq!(band(100, 0., 600., 0.), 0..15);
+        assert_eq!(band(100, 4138., 460., 4598.), 88..100);
     }
 }

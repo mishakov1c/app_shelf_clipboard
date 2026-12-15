@@ -83,7 +83,8 @@ function Measure-Open($p,[int]$rows,[int]$images,[bool]$eager){
   $ack=[Diagnostics.Stopwatch]::GetTimestamp()
   $page=[Math]::Min($rows,100)
   $expected=$images
-  if($images -and -not $eager){$expected=[Math]::Ceiling(([Math]::Ceiling($n.initial_height/58.0)+1)/5.0)}
+  # 44 px per manager row + 2 px gap; one overscan row, image every fifth row.
+  if($images -and -not $eager){$expected=[Math]::Ceiling(([Math]::Ceiling($n.initial_height/46.0)+1)/5.0)}
   $selected=if($images){1280*720}else{[int]($rows -gt 0)}
   if($n.rows -ne $rows -or $n.headers -ne $page -or $n.page -ne $page -or $n.view -ne $page -or
       $n.thumbs -ne $expected -or $n.selected -ne $selected -or $n.interactive -ne 1){

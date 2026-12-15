@@ -402,6 +402,11 @@ try{
   while(-not (Test-Path (Join-Path $root 'history-hotkey.json')) -and $sw.ElapsedMilliseconds -lt 5000){Start-Sleep -Milliseconds 50}
   if((Get-Content -Raw (Join-Path $root 'history-hotkey.json')|ConvertFrom-Json) -ne 0x48){throw 'History binding missing'}
   if((Get-Content -Raw (Join-Path $root 'hotkey.json')|ConvertFrom-Json) -ne 0x4A){throw 'Quick binding changed'}
+  $history=Request 'invoke' @{commandId='open'};$children.Add([int]$history.uiPid)
+  $u=WaitWindow $history.uiPid 'AppShelf — Буфер обмена (4)'
+  & (Join-Path $PSScriptRoot 'tests/CompactHistory.ps1') -Child $u -Data $root -OutputFolder $reportPath -Case ru
+  CloseUI $u
+  Record 'candidate compact RU history at both toolbar widths' 1 'pass'
   [void](Request 'shutdown');if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'Candidate RU settings shutdown failed'}
   if([IntegratedWindow]::WaitForSingleObject($s.Handle,5000) -ne 0){throw 'Candidate RU settings orphan'}
   # Snapshot the closed synthetic CI profile, outside uploaded reports.
@@ -517,6 +522,8 @@ try{
   [IntegratedWindow]::Chord(0x50,$false);WaitFlags 3 1 0
   [IntegratedWindow]::Chord(0x44,$false);WaitFlags 3 1 1
   [IntegratedWindow]::Chord(0x41,$false);[IntegratedWindow]::Tap(8);WaitTitle $u 3
+  & (Join-Path $PSScriptRoot 'tests/CompactHistory.ps1') -Child $u -Data $root -OutputFolder $reportPath -Case protected
+  WaitFlags 3 1 1
   ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-DELTA');WaitCount 4;WaitTitle $u 4
   ActivateUI $u;[IntegratedWindow]::Chord(0x2E,$false);Start-Sleep -Milliseconds 200;[IntegratedWindow]::Tap(0x1B);WaitFlags 4 1 1
   [IntegratedWindow]::Chord(0x2E,$false);Start-Sleep -Milliseconds 200;[IntegratedWindow]::Tap(0x0D);WaitFlags 1 1 1;WaitTitle $u 1
@@ -774,6 +781,12 @@ try{
  Record 'capture while history minimized and live refresh after restore' 1 'pass'
  Screenshot $u 'mixed-history'
  Sample 'on window mixed' $u
+ $untouched=Request 'labInspect'
+ & (Join-Path $PSScriptRoot 'tests/CompactHistory.ps1') -Child $u -Data $root -OutputFolder $reportPath -Case mixed
+ $reviewed=Request 'labInspect'
+ if($reviewed.count -ne 17 -or $reviewed.count -ne $untouched.count -or $reviewed.pinned -ne $untouched.pinned -or $reviewed.favorite -ne $untouched.favorite){throw 'History altered by layout or review'}
+ [void](Request 'labVerify')
+ Record 'compact manager row density, maximize, age review and cancel, exact media' 1 'pass'
  CloseUI $u
  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AFTER-CLOSE');WaitCount 18
  $u=OpenHistory 18;CloseUI $u
@@ -785,7 +798,9 @@ try{
  Record 'bulk fixture seed' $seedTime.ElapsedMilliseconds 'ms'
  WaitCount 5000;[void](Request 'labVerify')
  [void](Request 'labRecord')
- $u=OpenHistory 5000;Screenshot $u 'history-5000';Sample 'on window 5000' $u;CloseUI $u
+ $u=OpenHistory 5000;Screenshot $u 'history-5000';Sample 'on window 5000' $u
+ & (Join-Path $PSScriptRoot 'tests/CompactHistory.ps1') -Child $u -Data $root -OutputFolder $reportPath -Case long
+ WaitCount 5000;CloseUI $u
  for($i=0;$i -lt 10;$i++){$u=OpenHistory 5000;CloseUI $u}
  Record 'UI restart cycles' 10 'pass'
  Sample 'on closed 5000' $null 180

@@ -83,11 +83,13 @@ fn scroll_preserves_selection_pixels_and_full_page_access() {
         assert!(pixels.as_ref() == full.as_slice());
 
         let first = app.thumbs.get(&app.rows[0].id).unwrap().id();
+        let stride = super::history_thumbnails::ROW_HEIGHT + super::history_thumbnails::GAP;
+        let extent = PAGE as f32 * stride - super::history_thumbnails::GAP;
         for top in (0..100).step_by(5) {
             drop(app.update(Message::HistoryViewport(
-                (top as f32 * 58.).min(5336.),
+                (top as f32 * stride).min(extent - 460.),
                 460.,
-                5796.,
+                extent,
             )));
         }
         assert_eq!(app.thumbs.len(), fixtures::IMAGES);

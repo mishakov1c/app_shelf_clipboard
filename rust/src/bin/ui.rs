@@ -54,6 +54,19 @@ fn selected_button(t:&Theme,status:button_widget::Status)->button_widget::Style{
  }
  s
 }
+// A low-contrast list surface, not a second set of controls. The active
+// row keeps the same contrast and outline as the other selected buttons.
+fn history_button(t:&Theme,status:button_widget::Status)->button_widget::Style{
+ let mut s=normal_button(t,status);
+ if matches!(status,button_widget::Status::Active){s.background=Some(Background::Color(color(30,42,60)));}
+ s.border=Border{radius:6.0.into(),..Default::default()};s
+}
+fn history_selected(t:&Theme,status:button_widget::Status)->button_widget::Style{
+ let mut s=selected_button(t,status);s.border.radius=6.0.into();s
+}
+fn history_rail()->scrollable::Direction{
+ scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(8).scroller_width(8))
+}
 fn button<'a>(content:impl Into<Element<'a,Message>>)->button_widget::Button<'a,Message>{
  button_widget(content).padding([7,12]).style(normal_button)
 }
@@ -682,24 +695,45 @@ impl App{
    return container(body).padding(14).width(Length::Fill).height(Length::Fill).into();
   }
   let history_menu=icon_button(Icon::More,self.t("Действия с историей","History actions"),Message::Menu(true));
-  let mut header=row![text(self.t("История буфера","Clipboard history")).size(22).width(Length::Fill),
+  let mut actions=row![
    icon_button(Icon::Refresh,self.t("Обновить","Refresh"),Message::Refresh),
-   icon_button(Icon::Panel,if self.show_preview{self.t("Скрыть просмотр","Hide preview")}else{self.t("Показать просмотр","Show preview")},Message::TogglePreview)].spacing(8).align_y(iced::Alignment::Center);
-  if self.manager_link{header=header.push(icon_button(Icon::Settings,self.t("Настройки","Settings"),Message::OpenSettings));}
-  header=header.push(history_menu);
+   icon_button(Icon::Panel,if self.show_preview{self.t("Скрыть просмотр","Hide preview")}else{self.t("Показать просмотр","Show preview")},Message::TogglePreview)].spacing(6).align_y(iced::Alignment::Center);
+  if self.manager_link{actions=actions.push(icon_button(Icon::Settings,self.t("Настройки","Settings"),Message::OpenSettings));}
+  actions=actions.push(history_menu);
    let names=[self.t("Всё","All"),self.t("Текст (TXT)","Text (TXT)"),self.t("Изображения","Images"),self.t("Файлы","Files"),self.t("Избранное","Favorites"),self.t("Закреплённые","Pinned"),self.t("Ссылки","Links"),"HTML","RTF"];
   let filters=iced::widget::pick_list(names.to_vec(),Some(names[self.filter]),move |label|Message::Filter(names.iter().position(|s|*s==label).unwrap_or(0))).style(pick_style).menu_style(pick_menu_style);
+  let search=text_input(self.t("Поиск","Search history"),&self.query).id(search_id()).on_input(Message::Query).style(input_style);
+  let title=text(self.t("История буфера","Clipboard history")).size(20);
+  let header:Element<'_,Message>=if self.prefs.width>=720.0{
+   row![title,search,filters,actions].spacing(8).align_y(iced::Alignment::Center).into()
+  }else{
+   let title=if self.prefs.width<380.0{text(self.t("История","History")).size(20)}else{title};
+   column![
+    row![title.width(Length::Fill),actions].spacing(6).align_y(iced::Alignment::Center),
+    row![search,filters].spacing(6).align_y(iced::Alignment::Center)
+   ].spacing(6).into()
+  };
   let mut rows=Column::new().spacing(history_thumbnails::GAP);
   for i in self.range(){let r=&self.rows[i];
-   let thumb:Element<'_,Message>=if let Some(handle)=self.thumbs.get(&r.id){image(handle.clone()).width(52).height(40).into()}else{container(text(self.kind(&r.kind)).size(11)).width(52).height(40).center_x(52).center_y(40).into()};
+   // Clip the summary only. The full preview and original content remain intact.
    let name=if r.title=="Image"&&r.kind=="image"{self.kind("image")}else{r.title.as_str()};
-    let tags=storage::format_labels::badges(&r.format_names,self.en);
-    let tags=if tags.is_empty(){self.t("Форматы недоступны","Formats unavailable").to_owned()}else{tags};
-    let format_meta=tooltip(text(format!("{tags} · {}",local_stamp(r.captured))).size(10).wrapping(iced::widget::text::Wrapping::None),text(tags).size(12),tooltip::Position::Bottom);
-    let mut meta=row![format_meta].spacing(4).align_y(iced::Alignment::Center);
-   if r.pinned{meta=meta.push(icon(Icon::Pin,ICON_BLUE,12.));}if r.favorite{meta=meta.push(icon(Icon::Star,ICON_GOLD,12.));}
-   let label=column![text(name).size(14),meta].spacing(3);
-   let entry=button(row![thumb,label].spacing(8).align_y(iced::Alignment::Center)).width(Length::Fill).height(history_thumbnails::ROW_HEIGHT).on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){selected_button}else{normal_button});
+   let tags=storage::format_labels::badges(&r.format_names,self.en);
+   let tags=if tags.is_empty(){self.t("Форматы недоступны","Formats unavailable").to_owned()}else{tags};
+   let stamp=format!("{tags} · {}",local_stamp(r.captured));
+   let caption=text(stamp.clone()).size(11).color(color(188,205,230)).wrapping(iced::widget::text::Wrapping::None);
+   let meta_text=tooltip(container(caption).width(Length::Fill).clip(true),text(stamp).size(12),tooltip::Position::Bottom);
+   let mut meta=row![].spacing(4).align_y(iced::Alignment::Center);
+   // Protected markers precede potentially long format badges, even in a narrow pane.
+   if r.pinned{meta=meta.push(icon(Icon::Pin,ICON_BLUE,14.));}
+   if r.favorite{meta=meta.push(icon(Icon::Star,ICON_GOLD,14.));}
+   let summary=container(text(name).size(14).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true);
+   let label=column![summary,meta.push(meta_text)].spacing(1).width(Length::Fill);
+   let mut content=row![].spacing(8).align_y(iced::Alignment::Center);
+   if let Some(handle)=self.thumbs.get(&r.id){
+    content=content.push(image(handle.clone()).width(44).height(34).content_fit(iced::ContentFit::Contain));
+   }
+   let entry=button(content.push(label)).padding([5,8]).width(Length::Fill).height(history_thumbnails::ROW_HEIGHT).clip(true)
+    .on_press(Message::Select(r.id)).style(if self.selected==Some(r.id){history_selected}else{history_button});
    rows=rows.push(iced::widget::mouse_area(entry).on_right_press(Message::RowMenu(r.id)));
    if self.context==Some(r.id){
     let mut actions=Column::new().spacing(4)
@@ -712,18 +746,24 @@ impl App{
     rows=rows.push(container(actions).padding(6).width(Length::Fill).style(panel_style));
    }
   }
-  let list=scrollable(rows).height(Length::Fill);
+  // Leave the rail outside the hit area. Scrollbar::spacing in Iced 0.13
+  // would draw a permanent track even when the list fits.
+  let gutter=iced::Padding{right:12.0,..Default::default()};
+  let list=scrollable(container(rows).padding(gutter).width(Length::Fill)).direction(history_rail()).width(Length::Fill).height(Length::Fill);
   let list=if self.show_preview{list.on_scroll(|v|Message::HistoryViewport(v.absolute_offset().y,v.bounds().height,v.content_bounds().height))}else{list};
-  let list=container(list).padding(6).width(Length::Fill).height(Length::Fill).style(panel_style);
-  let mut preview=column![].spacing(8).width(Length::Fill).height(Length::Fill);
+  let list=container(list).padding(4).width(Length::Fill).height(Length::Fill).style(panel_style);
+  let mut preview=column![].spacing(5).width(Length::Fill).height(Length::Fill);
   if let Some(r)=self.selected.and_then(|id|self.rows.iter().find(|r|r.id==id)){
-   let mut tools=row![text(self.t("Предпросмотр","Preview")).size(17).width(Length::Fill),
+   let mut tools=row![
     icon_action(Icon::Pin,if r.pinned{ICON_BLUE}else{ICON_NORMAL},if r.pinned{self.t("Открепить","Unpin")}else{self.t("Закрепить","Pin")},Some(Message::Flag(r.key,0,!r.pinned))),
     icon_action(Icon::Star,if r.favorite{ICON_GOLD}else{ICON_NORMAL},if r.favorite{self.t("Из избранного","Unfavorite")}else{self.t("В избранное","Favorite")},Some(Message::Flag(r.key,1,!r.favorite))),
     icon_button(Icon::Copy,self.t("Копировать","Copy"),Message::Copy(false))].spacing(4).align_y(iced::Alignment::Center);
    if self.preview.is_some(){tools=tools.push(icon_button(Icon::Expand,self.t("Открыть изображение","Open image"),Message::OpenViewer));}
    tools=tools.push(icon_button(Icon::More,self.t("Дополнительные действия","More actions"),Message::Menu(false)));
-   preview=preview.push(tools);
+   // At a narrow split, reserve room for the actual actions, not a duplicated title.
+   if (self.prefs.width-24.0)*(1.0-self.prefs.split)>=350.0{
+    preview=preview.push(row![text(self.t("Предпросмотр","Preview")).size(17).width(Length::Fill),tools].spacing(4).align_y(iced::Alignment::Center));
+   }else{preview=preview.push(tools.wrap());}
    if self.menu==Some(false){
     let mut actions=Column::new().spacing(4);
     if r.formats&1!=0{actions=actions.push(button(self.t("Только текст","Plain text")).on_press(Message::Copy(true)).width(Length::Fill));}
@@ -748,9 +788,9 @@ impl App{
    let body=if d.body.is_empty(){self.t("Предпросмотр недоступен","Preview unavailable")}else{&d.body};
    let mut label=text(preview_text(body)).size(15).width(Length::Fill).shaping(iced::widget::text::Shaping::Advanced).wrapping(iced::widget::text::Wrapping::WordOrGlyph);
    if self.prefs.monospace{label=label.font(iced::Font::MONOSPACE);}
-   preview=preview.push(scrollable(label).width(Length::Fill).height(Length::Fill));
+   preview=preview.push(scrollable(container(label).width(Length::Fill).padding(gutter)).direction(history_rail()).width(Length::Fill).height(Length::Fill));
   }else{preview=preview.push(text(self.t("Нет записей","No entries")));}
-  let details=container(preview).padding(12).width(Length::Fill).height(Length::Fill).style(panel_style);
+  let details=container(preview).padding(8).width(Length::Fill).height(Length::Fill).style(panel_style);
   let mut footer=column![].spacing(4);
   if let Some(c)=self.confirm{
    let prompt=match c{Confirm::Delete(_)=>self.t("Удалить выбранную запись?","Delete selected entry?"),Confirm::Clear(false)=>self.t("Удалить незакреплённые записи?","Delete unpinned entries?"),Confirm::Clear(true)=>self.t("Удалить ВСЮ историю, включая закреплённые?","Delete ALL history, including pinned entries?")};
@@ -770,12 +810,12 @@ impl App{
    let left=std::cell::RefCell::new(Some(list));let right=std::cell::RefCell::new(Some(details));
    pane_grid(&self.panes,|_,is_preview,_|pane_grid::Content::new(if *is_preview{right.borrow_mut().take().expect("preview pane")}else{left.borrow_mut().take().expect("list pane")})).spacing(8).on_resize(8,Message::Split).height(Length::Fill).width(Length::Fill).into()
   }else{list.into()};
-  let mut body=column![header].spacing(8);
+  let mut body=column![header].spacing(6);
   if self.menu==Some(true){body=body.push(container(row![
    button(self.t("Очистка по сроку…","Clean up by age…")).on_press_maybe(self.confirm.is_none().then_some(Message::PreviewCleanup)),
    button(self.t("Очистить незакреплённые","Clear unpinned")).on_press(Message::Ask(Confirm::Clear(false))),button(self.t("Очистить всё","Clear all")).on_press(Message::Ask(Confirm::Clear(true)))].spacing(6).wrap()).padding(6).style(panel_style));}
-  body=body.push(row![text_input(self.t("Поиск","Search history"),&self.query).id(search_id()).on_input(Message::Query).style(input_style),filters].spacing(8)).push(main).push(footer);
-  container(body).padding(14).width(Length::Fill).height(Length::Fill).into()
+  body=body.push(main).push(footer);
+  container(body).padding(8).width(Length::Fill).height(Length::Fill).into()
 
  }
 }
@@ -920,6 +960,45 @@ mod history_startup;
    let root=base.join(format!("manager-tests-{}-{}",std::process::id(),now_ms()));
    let path=if storage::CANDIDATE{root.join("Plugins/Data/mishakov1c.clipboard/history.sqlite")}else{root.join("lab-history.sqlite")};
   std::fs::create_dir_all(path.parent().unwrap()).unwrap();let db=Db::open(&path,Limits::default()).unwrap();(path,db)
+ }
+ #[test]
+ fn compact_history_reflow_and_review_never_write_clipboard_data(){
+  let (path,mut db)=fixture();
+  let old=now_ms()-19*86_400_000;
+  let samples=["first\r\nsecond\tcolumn", "закреплено и в избранном", "сохранённый текст"];
+  for (i,s) in samples.iter().enumerate(){db.save(&clip(s),old+i as i64).unwrap();}
+  let key=storage::storage::digest(&storage::storage::encode(&clip(samples[1])).unwrap());
+  db.set_flag(&key,true,true).unwrap();
+  db.set_flag(&key,false,true).unwrap();
+  let before=db.revision().unwrap();
+  for en in [false,true]{
+   let mut a=App::with_path(path.clone(),en,false,false);
+   a.manager_link=true;
+   assert_eq!(a.rows.len(),3);
+   let id=a.rows.iter().find(|r|r.key==key&&r.pinned&&r.favorite).unwrap().id;
+   send(&mut a,Message::Select(id));
+   for (w,h) in [(340.,300.),(640.,380.),(719.,425.),(720.,425.),(900.,500.),(1920.,1080.)]{
+    send(&mut a,Message::Resized(iced::Size::new(w,h)));
+    drop(a.view());
+    assert_eq!(a.selected_key(),Some(key));
+    assert_eq!(a.detail.as_ref().unwrap().body,samples[1]);
+   }
+   send(&mut a,Message::Menu(true));drop(a.view());
+   send(&mut a,Message::PreviewCleanup);drop(a.view());
+   let plan=&a.cleanup.as_ref().unwrap().plan;
+   assert_eq!((plan.days(),plan.remove(),plan.keep()),(14,2,1));
+   send(&mut a,Message::Escape);drop(a.view());
+   assert!(a.cleanup.is_none());
+   assert_eq!(a.selected_key(),Some(key));
+   assert_eq!(db.revision().unwrap(),before);
+   assert_eq!(db.count().unwrap(),3);
+   for s in samples{
+    let original=clip(s);
+    let k=storage::storage::digest(&storage::storage::encode(&original).unwrap());
+    assert_eq!(db.read(&k).unwrap(),Some(original.parts));
+   }
+  }
+  drop(db);std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
  }
  #[test]
  fn manual_cleanup_does_not_create_missing_history() {
