@@ -301,6 +301,9 @@ function Screenshot($u,$name){
 try{
  $exe=(Resolve-Path $Exe).Path;$psi=[Diagnostics.ProcessStartInfo]::new($exe);$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
  $psi.RedirectStandardInput=$true;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true;$psi.StandardInputEncoding=[Text.UTF8Encoding]::new($false,$true)
+ if(-not ($CandidateOnly -or $ManagerOnly -or $QuickOnly -or $PrivacyOnly -or $RestoreOnly -or $FormatsOnly -or $GeneralOnly)){
+  $psi.Environment['APPSHELF_LAB_HISTORY']='CB010'
+ }
  $last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-PREEXISTING')
  $p=[Diagnostics.Process]::Start($psi);$err=$p.StandardError.ReadToEndAsync()
  if($CandidateOnly){
@@ -786,7 +789,14 @@ try{
  $reviewed=Request 'labInspect'
  if($reviewed.count -ne 17 -or $reviewed.count -ne $untouched.count -or $reviewed.pinned -ne $untouched.pinned -or $reviewed.favorite -ne $untouched.favorite){throw 'History altered by layout or review'}
  [void](Request 'labVerify')
- Record 'compact manager row density, maximize, age review and cancel, exact media' 1 'pass'
+ Record 'compact manager row density, maximize, restore and exact media' 1 'pass'
+ CloseUI $u
+ $u=OpenHistory 17
+ & (Join-Path $PSScriptRoot 'tests/CompactHistory.ps1') -Child $u -Data $root -OutputFolder $reportPath -Case review
+ $reviewed=Request 'labInspect'
+ if($reviewed.count -ne 17 -or $reviewed.pinned -ne $untouched.pinned -or $reviewed.favorite -ne $untouched.favorite){throw 'History altered by age review'}
+ [void](Request 'labVerify')
+ Record 'history menu, age review and cancel, exact media' 1 'pass'
  CloseUI $u
  ActivateWriter;$last=[SyntheticClipboard]::Write($hwnd,'APPSHELF-LAB-AFTER-CLOSE');WaitCount 18
  $u=OpenHistory 18;CloseUI $u

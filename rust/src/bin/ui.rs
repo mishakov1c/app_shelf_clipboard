@@ -426,6 +426,12 @@ impl App{
     _=>return Task::none()
    }
   }
+  // Hosted synthetic UI only. Fixed stage names, never history or input values.
+  #[cfg(not(feature="candidate"))]
+  if matches!(m,Message::Menu(true)|Message::PreviewCleanup|Message::Select(_))
+    && storage::lab_allowed() && std::env::var("APPSHELF_LAB_HISTORY").as_deref()==Ok("CB010"){
+   eprintln!("CB010 {}",match m{Message::Menu(true)=>"history-menu",Message::PreviewCleanup=>"age-review",_=>"list-select"});
+  }
   match m{
    Message::CleanupDays(days)=>self.set_cleanup_days(days),
    Message::PreviewCleanup=>self.preview_cleanup(),
@@ -894,6 +900,12 @@ fn main()->iced::Result{
     }
    })}else{iced::Subscription::none()},
    iced::event::listen_with(|event,status,_|{
+    #[cfg(not(feature="candidate"))]
+    if let iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)|iced::mouse::Event::ButtonReleased(_))=&event{
+     if storage::lab_allowed() && std::env::var("APPSHELF_LAB_HISTORY").as_deref()==Ok("CB010"){
+      eprintln!("CB010 pointer {status:?}");
+     }
+    }
     use iced::keyboard::{Key,key::Named,Event};
     let iced::Event::Keyboard(Event::KeyPressed{key,modifiers,..})=event else{return None;};
     match key{

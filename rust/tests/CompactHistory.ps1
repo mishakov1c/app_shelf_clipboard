@@ -2,7 +2,7 @@
 # desktop DPI, attach to installed plugins, or include other windows in images.
 param([Parameter(Mandatory)][Diagnostics.Process]$Child,
       [Parameter(Mandatory)][string]$Data,[Parameter(Mandatory)][string]$OutputFolder,
-      [Parameter(Mandatory)][ValidateSet('mixed','protected','ru','long')]$Case)
+      [Parameter(Mandatory)][ValidateSet('mixed','protected','ru','long','review')]$Case)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
    $env:RUNNER_OS -ne 'Windows' -or $env:APPSHELF_LAB_OWNER -ne "$PID" -or
@@ -23,6 +23,15 @@ public static class HistoryViewport {
  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out Rect r);
  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h,ref Point p);
  [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+ [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint dx,uint dy,int data,UIntPtr extra);
+ public static void Press(IntPtr h,int x,int y){
+  Rect r=Bounds(h);Point p;
+  if(!GetCursorPos(out p)||p.X!=r.L+x||p.Y!=r.T+y||WindowFromPoint(p)!=h)
+   throw new Exception("Cursor not over manager action");
+  mouse_event(2,0,0,0,UIntPtr.Zero);
+ }
+ public static void Release(){mouse_event(4,0,0,0,UIntPtr.Zero);}
  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
  public static void Resize(IntPtr h,int width,int height) {
   Rect outer,inner;
@@ -66,24 +75,25 @@ function FitHistory([int]$w,[int]$h) {
  $r=[HistoryViewport]::Bounds($window)
  if([Math]::Abs($r.R-$r.L-$cw) -gt 1 -or [Math]::Abs($r.B-$r.T-$ch) -gt 1){throw 'Unexpected manager client size'}
 }
-function ClickHistory([int]$x,[int]$y) {
- # Iced uses the last processed pointer position. Target the exact owned HWND
- # and deliver move, press and release on separate event loop turns.
+function ClickHistory([int]$x,[int]$y,[string]$label) {
+ # Let the runner process hover and press separately. Guard both the
+ # foreground process and the actual cursor position before native input.
  CheckHistory
  $px=[int]($x*$scale);$py=[int]($y*$scale)
+ [HistoryViewport]::PointAt($window,($px-4),($py-2))
+ Start-Sleep -Milliseconds 120
  [HistoryViewport]::PointAt($window,$px,$py)
- $client=[IntPtr]($py*65536+$px)
- foreach($msg in @(0x0200,0x0201,0x0202)){
-  CheckHistory
-  $buttons=if($msg -eq 0x0201){[IntPtr]1}else{[IntPtr]::Zero}
-  if(-not [IntegratedWindow]::PostMessage($window,$msg,$buttons,$client)){throw 'Manager input refused'}
-  Start-Sleep -Milliseconds 220
- }
+ CaptureHistory "$label-hover" 0 -KeepPointer
+ CheckHistory
+ [HistoryViewport]::Press($window,$px,$py)
+ try {CaptureHistory "$label-pressed" 0 -KeepPointer}
+ finally {[HistoryViewport]::Release()}
+ Start-Sleep -Milliseconds 350
 }
-function CaptureHistory([string]$name,[int]$minRows) {
+function CaptureHistory([string]$name,[int]$minRows,[switch]$KeepPointer) {
  CheckHistory
  $r=[HistoryViewport]::Bounds($window)
- [HistoryViewport]::PointAt($window,($r.R-$r.L-34),($r.B-$r.T-48))
+ if(-not $KeepPointer){[HistoryViewport]::PointAt($window,($r.R-$r.L-34),($r.B-$r.T-48))}
  Start-Sleep -Milliseconds 300;CheckHistory
  $b=[Drawing.Bitmap]::new(($r.R-$r.L),($r.B-$r.T));$g=[Drawing.Graphics]::FromImage($b)
  try {
@@ -102,6 +112,7 @@ function CaptureHistory([string]$name,[int]$minRows) {
    }
   }
   Write-Host "CB010 $name : client $($b.Width)x$($b.Height), runner DPI scale $scale, row fills=$($rows.Count)"
+  if($KeepPointer){return} # Input diagnostics only; settled frames are asserted below.
   if($rows.Count -lt $minRows){throw "Compact manager lost visible entries: $name"}
   if($name -eq 'age-menu'){
    $button=$b.GetPixel([int](22*$scale),[int](63*$scale))
@@ -119,18 +130,22 @@ if($Case -eq 'ru'){FitHistory 810 425;CaptureHistory 'ru' 4;FitHistory 640 380;C
 if($Case -eq 'long'){FitHistory 900 500;CaptureHistory 'long' 8;return}
 # Logical client budgets on a 1366x768 laptop at 125% and 150%. This is
 # not a system-wide DPI change. Keep a real maximized-window case too.
-FitHistory 900 500;CaptureHistory '125' 8
-FitHistory 810 425;CaptureHistory '150' 7
-FitHistory 640 380;CaptureHistory 'narrow' 5
-[void][IntegratedWindow]::ShowWindow($window,3);Start-Sleep -Milliseconds 650
-if(-not [HistoryViewport]::IsZoomed($window)){throw 'Maximize was not applied'}
-CaptureHistory 'maximized' 5
+if($Case -eq 'mixed'){FitHistory 900 500;CaptureHistory '125' 8}
 FitHistory 810 425
-# Open History actions > Clean up by age on all-fresh generated data.
-# Observe the review then dismiss with Escape; never choose a delete action.
-ClickHistory 785 23
+if($Case -eq 'mixed'){CaptureHistory '150' 7}
+if($Case -eq 'mixed'){
+ FitHistory 640 380;CaptureHistory 'narrow' 5
+ [void][IntegratedWindow]::ShowWindow($window,3);Start-Sleep -Milliseconds 650
+ if(-not [HistoryViewport]::IsZoomed($window)){throw 'Maximize was not applied'}
+ CaptureHistory 'maximized' 5
+ FitHistory 810 425;CaptureHistory 'restored' 7
+ return
+}
+# Open History actions > Clean up by age on all-fresh generated data,
+# independently of minimizing and restoring the resource-test manager.
+ClickHistory 785 23 'more'
 CaptureHistory 'age-menu' 5
-ClickHistory 55 65
+ClickHistory 55 65 'cleanup'
 CaptureHistory 'age-review' 0
 CheckHistory;[IntegratedWindow]::Tap(0x1B);Start-Sleep -Milliseconds 450
 CaptureHistory 'age-cancelled' 7
