@@ -24,7 +24,6 @@ public static class HistoryViewport {
  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h,ref Point p);
  [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
- [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint dx,uint dy,int data,UIntPtr extra);
  public static void Resize(IntPtr h,int width,int height) {
   Rect outer,inner;
   if(!GetWindowRect(h,out outer)||!GetClientRect(h,out inner)||
@@ -40,11 +39,10 @@ public static class HistoryViewport {
     if(WindowFromPoint(new Point{X=x,Y=y})!=h)throw new Exception("Client obscured");
   return r;
  }
- public static void PointAt(IntPtr h,int x,int y,bool click) {
+ public static void PointAt(IntPtr h,int x,int y) {
   Rect r=Bounds(h);
   var p=new Point{X=r.L+x,Y=r.T+y};
   if(WindowFromPoint(p)!=h||!SetCursorPos(p.X,p.Y)||WindowFromPoint(p)!=h)throw new Exception("Not our window");
-  if(click){mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);}
  }
 }
 '@
@@ -68,10 +66,24 @@ function FitHistory([int]$w,[int]$h) {
  $r=[HistoryViewport]::Bounds($window)
  if([Math]::Abs($r.R-$r.L-$cw) -gt 1 -or [Math]::Abs($r.B-$r.T-$ch) -gt 1){throw 'Unexpected manager client size'}
 }
+function ClickHistory([int]$x,[int]$y) {
+ # Iced uses the last processed pointer position. Target the exact owned HWND
+ # and deliver move, press and release on separate event loop turns.
+ CheckHistory
+ $px=[int]($x*$scale);$py=[int]($y*$scale)
+ [HistoryViewport]::PointAt($window,$px,$py)
+ $client=[IntPtr]($py*65536+$px)
+ foreach($msg in @(0x0200,0x0201,0x0202)){
+  CheckHistory
+  $buttons=if($msg -eq 0x0201){[IntPtr]1}else{[IntPtr]::Zero}
+  if(-not [IntegratedWindow]::PostMessage($window,$msg,$buttons,$client)){throw 'Manager input refused'}
+  Start-Sleep -Milliseconds 220
+ }
+}
 function CaptureHistory([string]$name,[int]$minRows) {
  CheckHistory
  $r=[HistoryViewport]::Bounds($window)
- [HistoryViewport]::PointAt($window,($r.R-$r.L-34),($r.B-$r.T-48),$false)
+ [HistoryViewport]::PointAt($window,($r.R-$r.L-34),($r.B-$r.T-48))
  Start-Sleep -Milliseconds 300;CheckHistory
  $b=[Drawing.Bitmap]::new(($r.R-$r.L),($r.B-$r.T));$g=[Drawing.Graphics]::FromImage($b)
  try {
@@ -91,6 +103,10 @@ function CaptureHistory([string]$name,[int]$minRows) {
   }
   Write-Host "CB010 $name : client $($b.Width)x$($b.Height), runner DPI scale $scale, row fills=$($rows.Count)"
   if($rows.Count -lt $minRows){throw "Compact manager lost visible entries: $name"}
+  if($name -eq 'age-menu'){
+   $button=$b.GetPixel([int](22*$scale),[int](63*$scale))
+   if($button.R -ne 36 -or $button.G -ne 49 -or $button.B -ne 69){throw 'Missing age action in history menu'}
+  }
   if($name -eq 'age-review' -and $rows.Count){throw 'History list still visible under age review'}
   for($i=1;$i -lt $rows.Count;$i++){
    $stride=($rows[$i]-$rows[$i-1])/$scale
@@ -112,9 +128,9 @@ CaptureHistory 'maximized' 5
 FitHistory 810 425
 # Open History actions > Clean up by age on all-fresh generated data.
 # Observe the review then dismiss with Escape; never choose a delete action.
-CheckHistory;[HistoryViewport]::PointAt($window,[int](785*$scale),[int](23*$scale),$true)
-Start-Sleep -Milliseconds 450;CheckHistory
-[HistoryViewport]::PointAt($window,[int](55*$scale),[int](65*$scale),$true)
-Start-Sleep -Milliseconds 450;CaptureHistory 'age-review' 0
+ClickHistory 785 23
+CaptureHistory 'age-menu' 5
+ClickHistory 55 65
+CaptureHistory 'age-review' 0
 CheckHistory;[IntegratedWindow]::Tap(0x1B);Start-Sleep -Milliseconds 450
 CaptureHistory 'age-cancelled' 7
