@@ -3,6 +3,26 @@
   "repository": "mishakov1c/app_shelf_clipboard",
   "releases": [
     {
+      "tag_name": "v0.5.10",
+      "body": "# ClipboardPlugin 0.5.10\r\n\r\n## Русский\r\n\r\n- В настройках можно вручную очистить записи старше 7, 14 или 30 дней (по умолчанию 14). Сначала показывается число записей к удалению и число тех, которые останутся. Очистка начинается только после подтверждения.\r\n- Избранные и закреплённые записи не удаляются этой командой. Если список изменился после просмотра, плагин пересчитает результат и попросит подтвердить его заново. Автоматическая очистка не изменилась.\r\n\r\n## English\r\n\r\n- In Settings, preview a manual cleanup for entries older than 7, 14, or 30 days (default: 14). The preview shows how many entries will be removed or kept; nothing changes until you confirm.\r\n- This command preserves favorites and pinned entries. If the history changes after previewing, review and confirm the updated result. Automatic retention is unchanged.\r\n\nSource commit: e21dae0fd41208a6a3b00f67e49b94f060f086d5\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49447578810\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.10.asplugin",
+          "size": 4665636,
+          "digest": "sha256:0e2be04ef8986ba23413d4b74ed892614417e396323ec26add9ab9fd16e9fc00",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.10/ClipboardPlugin-0.5.10.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 99,
+          "digest": "sha256:f3c9bc9c6ecf87d09fe5ea4acb2740a687b28783a3722964d86a3dd23d06e2ff",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.10/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.5.9",
       "body": "# ClipboardPlugin 0.5.9\r\n\r\n## Русский\r\n\r\n- Настройки стали компактнее: если хватает ширины, оба сочетания клавиш стоят рядом, а статус записи и кнопка паузы делят следующую строку. На узком экране элементы перестраиваются.\r\n- Полоса прокрутки появляется только при нехватке высоты и больше не перекрывает «Сохранить». Диагностика раскрывается по кнопке или Ctrl+D.\r\n\r\n## English\r\n\r\n- Settings are more compact. The two shortcuts sit side by side, with recording status and its control on the next row. Both rows reflow in narrow windows.\r\n- The scrollbar now appears only on actual overflow, clear of Save. Expand diagnostics with its button or Ctrl+D.\r\n\nSource commit: 2a5f4e1c90a657ade51e317066da9793eb9b7be2\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49285258949\n",
       "draft": false,
