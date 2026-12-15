@@ -3,6 +3,26 @@
   "repository": "mishakov1c/app_shelf_clipboard",
   "releases": [
     {
+      "tag_name": "v0.5.11",
+      "body": "# ClipboardPlugin 0.5.11\r\n\r\n## Русский\r\n\r\n- В истории помещается больше записей. В широком окне поиск и фильтр находятся в одной строке с заголовком, в узком переходят под него.\r\n- Длинный текст в списке занимает одну строку. Формат, время, закрепление и избранное остаются на отдельной строке. Полный текст и изображение можно посмотреть в соседней панели.\r\n- У списка и текстового предпросмотра теперь есть место для полосы прокрутки. Хранение записей и ручная очистка по сроку не изменились.\r\n\r\n## English\r\n\r\n- History fits more entries. Search and filter share the heading row in a wide layout and move below the heading in a narrow window.\r\n- Long summaries stay on one line. The format, time, pin and favorite status have a separate line. The full text or image remains available in the preview pane.\r\n- Both the list and text preview reserve space for their scrollbars. Storage and manual age-based cleanup are unchanged.\r\n\nSource commit: 357b758213870f55037227f03428b7ac9ece253b\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49567811856\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-0.5.11.asplugin",
+          "size": 4668387,
+          "digest": "sha256:37faf569a898c7de98010ba5b30f74a08eeadd91415ec6b471da4e8c86214334",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.11/ClipboardPlugin-0.5.11.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 99,
+          "digest": "sha256:bc86536ba9581a0403635ff222b36bfee095b567489fda2f915df52a14cc7da0",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.11/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.5.10",
       "body": "# ClipboardPlugin 0.5.10\r\n\r\n## Русский\r\n\r\n- В настройках можно вручную очистить записи старше 7, 14 или 30 дней (по умолчанию 14). Сначала показывается число записей к удалению и число тех, которые останутся. Очистка начинается только после подтверждения.\r\n- Избранные и закреплённые записи не удаляются этой командой. Если список изменился после просмотра, плагин пересчитает результат и попросит подтвердить его заново. Автоматическая очистка не изменилась.\r\n\r\n## English\r\n\r\n- In Settings, preview a manual cleanup for entries older than 7, 14, or 30 days (default: 14). The preview shows how many entries will be removed or kept; nothing changes until you confirm.\r\n- This command preserves favorites and pinned entries. If the history changes after previewing, review and confirm the updated result. Automatic retention is unchanged.\r\n\nSource commit: e21dae0fd41208a6a3b00f67e49b94f060f086d5\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49447578810\n",
       "draft": false,
