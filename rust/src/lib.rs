@@ -14,7 +14,7 @@ pub mod lab_startup;
 use diagnostics::Outcome;
 pub const CANDIDATE:bool=cfg!(feature="candidate");
 pub const CANDIDATE_ID:&str="mishakov1c.clipboard";
-pub const CANDIDATE_VERSION:&str="0.5.9";
+pub const CANDIDATE_VERSION:&str="0.5.10";
 pub const TEST_BUILD_ID:&str=CANDIDATE_VERSION;
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
@@ -312,6 +312,18 @@ impl Store{
    }
   }
   Ok(Detail{body,rgba,image_size})
+ }
+ // Read through the existing guarded profile; never create or migrate a file for a preview.
+ pub fn preview_cleanup(path:&Path,days:u8)->Result<storage::CleanupPlan,String>{
+  if !allowed(){return Err("Cleanup unavailable".into());}
+  match Self::readonly(path)?{
+   Some(s)=>s.0.preview_cleanup(days,storage::now_ms()),
+   None=>storage::CleanupPlan::empty(days)
+  }.map_err(|e|e.to_string())
+ }
+ pub fn confirm_cleanup(path:&Path,reviewed:&storage::CleanupPlan)->Result<Option<storage::CleanupPlan>,String>{
+  if !allowed()||!data_path(path){return Err("Invalid history path".into());}
+  storage::Store::existing_writer(path).and_then(|mut s|s.confirm_cleanup(reviewed,storage::now_ms())).map_err(|e|e.to_string())
  }
  pub fn modify(path:&Path,key:&[u8;32],action:u8,value:bool)->Result<(),String>{
   if !allowed()||!data_path(path){return Err("Invalid lab path".into());}

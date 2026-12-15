@@ -6,7 +6,7 @@ type DiagnosticReply=(storage::diagnostics::Diagnostics,bool,bool);
 static HOTKEY_RX:OnceLock<Mutex<mpsc::Receiver<(u32,u32,Option<DiagnosticReply>)>>>=OnceLock::new();
 thread_local!{static VIEWER_SELECTION:std::cell::RefCell<Option<([u8;32],String)>>=const{std::cell::RefCell::new(None)};}
 const HOTKEYS:[u32;5]=[0,0x56,0x42,0x4a,0x48];
-#[derive(Clone,serde::Serialize,serde::Deserialize)]struct Preferences{dark:bool,preview:bool,width:f32,height:f32,#[serde(default="split_default")]split:f32,#[serde(default)]monospace:bool}
+#[derive(Clone,serde::Serialize,serde::Deserialize)]struct Preferences{dark:bool,preview:bool,width:f32,height:f32,#[serde(default="split_default")]split:f32,#[serde(default)]monospace:bool,#[serde(default,skip_serializing_if="Option::is_none")]manual_cleanup_days:Option<u8>}
 // Presentation only: keep original clipboard bytes/line endings for copying and restore.
 // Avoid passing tabs and CR to Iced's glyph layout. Tab stops are every four characters.
 fn preview_text(body:&str)->std::borrow::Cow<'_,str>{
@@ -27,11 +27,12 @@ fn preview_text(body:&str)->std::borrow::Cow<'_,str>{
 fn split_default()->f32{0.40}
 fn panes(ratio:f32)->pane_grid::State<bool>{pane_grid::State::with_configuration(pane_grid::Configuration::Split{axis:pane_grid::Axis::Vertical,ratio:ratio.clamp(0.28,0.72),a:Box::new(pane_grid::Configuration::Pane(false)),b:Box::new(pane_grid::Configuration::Pane(true))})}
 fn prefs_name(settings:bool,quick:bool)->&'static str{if settings{"settings.json"}else if quick{"quick.json"}else{"manager.json"}}
-fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if settings{650.0}else if quick{460.0}else{900.0},height:if settings{380.0}else if quick{500.0}else{600.0},split:split_default(),monospace:false};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&p.split.is_finite()&&(0.28..=0.72).contains(&p.split)&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
+fn preferences(path:&Path,settings:bool,quick:bool)->Preferences{let default=Preferences{dark:true,preview:true,width:if settings{650.0}else if quick{460.0}else{900.0},height:if settings{380.0}else if quick{500.0}else{600.0},split:split_default(),monospace:false,manual_cleanup_days:None};storage::preferences::load::<Preferences>(path,prefs_name(settings,quick)).filter(|p|p.width.is_finite()&&p.height.is_finite()&&p.split.is_finite()&&(0.28..=0.72).contains(&p.split)&&(340.0..=2400.0).contains(&p.width)&&(300.0..=1600.0).contains(&p.height)).unwrap_or(default)}
 fn settings_scroll_id()->scrollable::Id{scrollable::Id::new("settings-body")}
 fn settings_top()->Task<Message>{scrollable::scroll_to(settings_scroll_id(),scrollable::AbsoluteOffset::default())}
 const PAGE:usize=100;
 #[path="ui/history_thumbnails.rs"]mod history_thumbnails;
+#[path="ui/manual_cleanup.rs"]mod manual_cleanup;
 fn color(r:u8,g:u8,b:u8)->Color{Color::from_rgb8(r,g,b)}
 fn app_theme()->Theme{
  Theme::custom("AppShelf dark".into(),iced::theme::Palette{
@@ -142,9 +143,10 @@ fn pick_menu_style(_: &Theme)->iced::widget::overlay::menu::Style{
 }
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
-struct App{menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:history_thumbnails::Thumbnails,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics_open:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
+struct App{cleanup:Option<manual_cleanup::Review>,menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:history_thumbnails::Thumbnails,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics_open:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
 #[derive(Debug,Clone)]enum Message{
+ CleanupDays(u8),PreviewCleanup,ApplyCleanup,
  #[cfg(not(feature="candidate"))]StartupFrame,
  HistoryViewport(f32,f32,f32),PollSettingsReply,Menu(bool),HistoryHotkey(u32),HistoryShortcut(u32),OpenSettings,QuickViewport(scrollable::Viewport),ImageClick,OpenViewer,ZoomFit,Zoom100,ZoomStep(f32),PanStart,PanEnd,Cursor(iced::Point),Viewport(scrollable::Viewport),QuickClick(i64),QuickCopy,QuickMove(i32),Enter(bool),Split(pane_grid::ResizeEvent),RowMenu(i64),DismissMenu,Query(String),Filter(usize),Select(i64),Page(i32),Refresh,Flag([u8;32],u8,bool),Ask(Confirm),Cancel,Apply,Format(String),TogglePreview,ToggleMonospace,Close,Tick,Resized(iced::Size),Move(i32),Copy(bool),Export,Paste(bool),Hotkey(u32),FocusSearch,PinSelected,FavoriteSelected,AskDelete,AskClear(bool),Escape,Shortcut(u32),Recording(bool),ToggleRecording,Exclusions(String),SaveExclusions,FocusExclusions,Diagnostics(bool),ToggleDiagnostics,SettingsTab(bool),SettingsPage(i8)}
 impl App{
@@ -159,7 +161,7 @@ impl App{
  fn with_mode(path:PathBuf,en:bool,settings:bool,quick:bool,viewer:bool)->Self{
   let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
   let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
-  let mut a=Self{menu:None,history_hotkey:std::env::var("APPSHELF_HISTORY_HOTKEY").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),manager_link:!viewer&&!settings&&!quick&&std::env::var_os("APPSHELF_UI_MANAGER").is_some(),manager_pending:Default::default(),quick_offset:0.0,quick_height:(prefs.height-160.0).max(60.0),viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics_open:false,diagnostics:None};
+  let mut a=Self{cleanup:None,menu:None,history_hotkey:std::env::var("APPSHELF_HISTORY_HOTKEY").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),manager_link:!viewer&&!settings&&!quick&&std::env::var_os("APPSHELF_UI_MANAGER").is_some(),manager_pending:Default::default(),quick_offset:0.0,quick_height:(prefs.height-160.0).max(60.0),viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics_open:false,diagnostics:None};
   if !settings{
    #[cfg(not(feature="candidate"))]storage::lab_startup::mark("watch",0);
    a.check_revision();
@@ -169,7 +171,7 @@ impl App{
   a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
- fn title(&self)->String{if self.viewer{self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer").into()}else if self.settings{self.t("ClipboardPlugin — Настройки","ClipboardPlugin — Settings").into()}else if self.quick{self.t("Буфер обмена — Быстрый доступ","Clipboard — Quick access").into()}else{format!("{} ({})",self.t("AppShelf — Буфер обмена","AppShelf — Clipboard"),self.rows.len())}}
+ fn title(&self)->String{if self.viewer{self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer").into()}else if self.settings{self.t("ClipboardPlugin — Настройки","ClipboardPlugin — Settings").into()}else if self.quick{self.t("Буфер обмена — Быстрый доступ","Clipboard — Quick access").into()}else{format!("{} ({})",self.t("AppShelf — Буфер обмена","AppShelf — Clipboard"),self.cleanup.as_ref().map_or(self.rows.len(),|r|r.plan.remove()+r.plan.keep()))}}
  fn pages(&self)->usize{self.rows.len().div_ceil(PAGE).max(1)}
  fn range(&self)->std::ops::Range<usize>{let from=(self.page*PAGE).min(self.rows.len());from..(from+PAGE).min(self.rows.len())}
  fn check_revision(&mut self)->bool{
@@ -401,7 +403,20 @@ impl App{
   }
  }
  fn update(&mut self,m:Message)->Task<Message>{
+  // No hidden history actions, default Enter approval or destructive shortcuts
+  // while reviewing. Keep the existing host, window and reply lifecycle intact.
+  if self.cleanup.is_some(){
+   match &m{
+    Message::Escape|Message::Cancel=>{self.cleanup=None;return Task::none();},
+    Message::Close|Message::Resized(_)|Message::Tick|Message::PollSettingsReply|
+    Message::PreviewCleanup|Message::ApplyCleanup=>{},
+    _=>return Task::none()
+   }
+  }
   match m{
+   Message::CleanupDays(days)=>self.set_cleanup_days(days),
+   Message::PreviewCleanup=>self.preview_cleanup(),
+   Message::ApplyCleanup=>self.apply_cleanup(),
    #[cfg(not(feature="candidate"))]Message::StartupFrame=>storage::lab_startup::mark("interactive",self.error.is_empty() as usize),
    Message::HistoryHotkey(key)=>self.set_hotkey(key,true),Message::HistoryShortcut(n)=>{if self.settings{if let Some(key)=HOTKEYS.get(n as usize){self.set_hotkey(*key,true);}}},
    Message::HistoryViewport(top,height,content)=>{
@@ -435,7 +450,7 @@ impl App{
    Message::Ask(c)=>{self.menu=None;self.context=None;self.confirm=Some(c)},Message::Cancel=>self.confirm=None,
    Message::Apply=>{if let Some(c)=self.confirm.take(){match c{Confirm::Delete(k)=>self.modify(k,2,false),Confirm::Clear(all)=>self.modify([0;32],if all{4}else{3},false)}}},
    Message::Format(f)=>self.choose(f),Message::ToggleMonospace=>{if !self.settings&&!self.quick&&!self.viewer&&self.preview.is_none()&&self.detail.is_some(){self.prefs.monospace=!self.prefs.monospace;self.dirty=true;self.persist();}},Message::TogglePreview=>{self.thumbs=Default::default();self.show_preview=!self.show_preview;self.dirty=true;self.persist();self.load_page();},
-   Message::Tick=>{if self.viewer{if self.check_revision(){if let Some(key)=self.viewer_key{if self.watch.as_ref().is_none_or(|s|s.part_names(&key).is_err()){return iced::window::get_latest().and_then(iced::window::close);}}}return Task::none();}if self.viewer_child.as_mut().is_some_and(|c|matches!(c.try_wait(),Ok(Some(_)))){self.viewer_child=None;}self.persist();if self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}self.read_hotkey_reply();if self.manager_link{self.manager_request(0x107);}},
+   Message::Tick=>{if self.viewer{if self.check_revision(){if let Some(key)=self.viewer_key{if self.watch.as_ref().is_none_or(|s|s.part_names(&key).is_err()){return iced::window::get_latest().and_then(iced::window::close);}}}return Task::none();}if self.viewer_child.as_mut().is_some_and(|c|matches!(c.try_wait(),Ok(Some(_)))){self.viewer_child=None;}self.persist();if self.cleanup.is_none()&&self.confirm.is_none()&&self.check_revision(){self.refresh_preserving();}self.read_hotkey_reply();if self.manager_link{self.manager_request(0x107);}},
    Message::Resized(s)=>{
     if self.show_preview&&!self.quick&&!self.settings&&!self.viewer{
      let page=self.range();
@@ -582,6 +597,7 @@ impl App{
     text(self.t("Парольные менеджеры и приватные форматы исключаются автоматически.","Password managers and privacy-marked formats are excluded automatically.")).size(13),
     text(self.t("Ctrl+R — запись; Ctrl+E — исключения; Ctrl+S — сохранить","Ctrl+R — recording; Ctrl+E — exclusions; Ctrl+S — save")).size(13)
    ].spacing(4));
+   body=body.push(self.cleanup_settings());
    if storage::privacy::Policy::load(&self.path).is_err(){body=body.push(text(self.t("Настройки приватности повреждены. Сохраните корректный список.","Privacy settings damaged. Save a valid list.")).size(14));}
   }else{body=body.push(text(self.t("Настройка недоступна вне тестового стенда","Unavailable outside the test harness")));}
   if !self.notice.is_empty(){body=body.push(text(&self.notice).size(15));}
@@ -640,6 +656,7 @@ impl App{
    static FIRST:std::sync::Once=std::sync::Once::new();
    FIRST.call_once(||storage::lab_startup::mark("view",self.range().len()));
   }
+  if let Some(review)=&self.cleanup{return self.cleanup_view(review);}
   if self.viewer{return self.viewer_view();}
   if self.settings{return self.settings_view();}
   if self.quick{
@@ -754,7 +771,9 @@ impl App{
    pane_grid(&self.panes,|_,is_preview,_|pane_grid::Content::new(if *is_preview{right.borrow_mut().take().expect("preview pane")}else{left.borrow_mut().take().expect("list pane")})).spacing(8).on_resize(8,Message::Split).height(Length::Fill).width(Length::Fill).into()
   }else{list.into()};
   let mut body=column![header].spacing(8);
-  if self.menu==Some(true){body=body.push(container(row![button(self.t("Очистить незакреплённые","Clear unpinned")).on_press(Message::Ask(Confirm::Clear(false))),button(self.t("Очистить всё","Clear all")).on_press(Message::Ask(Confirm::Clear(true)))].spacing(6)).padding(6).style(panel_style));}
+  if self.menu==Some(true){body=body.push(container(row![
+   button(self.t("Очистка по сроку…","Clean up by age…")).on_press_maybe(self.confirm.is_none().then_some(Message::PreviewCleanup)),
+   button(self.t("Очистить незакреплённые","Clear unpinned")).on_press(Message::Ask(Confirm::Clear(false))),button(self.t("Очистить всё","Clear all")).on_press(Message::Ask(Confirm::Clear(true)))].spacing(6).wrap()).padding(6).style(panel_style));}
   body=body.push(row![text_input(self.t("Поиск","Search history"),&self.query).id(search_id()).on_input(Message::Query).style(input_style),filters].spacing(8)).push(main).push(footer);
   container(body).padding(14).width(Length::Fill).height(Length::Fill).into()
 
@@ -901,6 +920,126 @@ mod history_startup;
    let root=base.join(format!("manager-tests-{}-{}",std::process::id(),now_ms()));
    let path=if storage::CANDIDATE{root.join("Plugins/Data/mishakov1c.clipboard/history.sqlite")}else{root.join("lab-history.sqlite")};
   std::fs::create_dir_all(path.parent().unwrap()).unwrap();let db=Db::open(&path,Limits::default()).unwrap();(path,db)
+ }
+ #[test]
+ fn manual_cleanup_does_not_create_missing_history() {
+     let (path,db) = fixture();
+     drop(db);
+     // A second, empty synthetic profile using the same allowed path shape.
+     let root = path.parent().unwrap().join("fresh");
+     let empty = if storage::CANDIDATE { root.join("Plugins/Data/mishakov1c.clipboard/history.sqlite") }
+                 else { root.join("lab-history.sqlite") };
+     std::fs::create_dir_all(empty.parent().unwrap()).unwrap();
+     let mut s=App::with_path(empty.clone(),false,true,false);
+     s.hotkey=Some(0);
+     send(&mut s,Message::PreviewCleanup);
+     let p=&s.cleanup.as_ref().unwrap().plan;
+     assert_eq!((p.days(),p.remove(),p.keep()),(14,0,0));
+     send(&mut s,Message::ApplyCleanup);
+     send(&mut s,Message::Cancel);
+     assert!(!empty.exists());
+     assert!(!empty.parent().unwrap().join("settings.json").exists());
+     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+ }
+ #[test]
+ fn manual_cleanup_settings_threshold_does_not_open_history_or_remove_entries() {
+     let (path, mut db) = fixture();
+     let now=now_ms();
+     db.save(&clip("synthetic original"),now-16*86400000).unwrap();
+     let original=std::fs::read(&path).unwrap();
+     let previous=serde_json::json!({"dark":true,"preview":true,"width":650.0,"height":380.0,"split":0.55});
+     storage::preferences::save(&path,"settings.json",&previous).unwrap();
+     for en in [true,false] {
+         let mut s=App::with_path(path.clone(),en,true,false);
+         s.hotkey=Some(0x4a);
+         s.history_hotkey=Some(0x48);
+         send(&mut s,Message::PreviewCleanup);
+         assert_eq!(s.cleanup.as_ref().unwrap().plan.days(),14);
+         send(&mut s,Message::Escape);
+         for d in [7,30,14] {
+             send(&mut s,Message::CleanupDays(d));
+             let pref=preferences(&path,true,false);
+             assert_eq!(pref.manual_cleanup_days,Some(d));
+             assert_eq!(pref.split,0.55);
+             assert!(s.watch.is_none()&&s.rows.is_empty()&&s.detail.is_none()&&s.cleanup.is_none());
+             assert_eq!(std::fs::read(&path).unwrap(),original);
+             send(&mut s,Message::PreviewCleanup);
+             let p=&s.cleanup.as_ref().unwrap().plan;
+             assert_eq!((p.days(),p.remove(),p.keep()),if d==30{(30,0,1)}else{(d,1,0)});
+             for (w,h) in [(650.,380.),(500.,408.),(340.,300.)] {
+                 send(&mut s,Message::Resized(iced::Size::new(w,h)));
+                 drop(s.view());
+             }
+             send(&mut s,Message::Enter(false));
+             send(&mut s,Message::AskClear(true));
+             send(&mut s,Message::Apply);
+             assert!(s.cleanup.is_some()&&s.confirm.is_none());
+             if d==30 {send(&mut s,Message::ApplyCleanup);}
+             send(&mut s,Message::Cancel);
+             assert!(s.cleanup.is_none());
+             drop(s.view());
+         }
+         send(&mut s,Message::CleanupDays(0));
+         assert_eq!(s.prefs.manual_cleanup_days,Some(14));
+         assert_eq!(std::fs::read(&path).unwrap(),original);
+     }
+     let mut quick=App::with_path(path.clone(),true,false,true);
+     send(&mut quick,Message::PreviewCleanup);
+     assert!(quick.cleanup.is_none());
+     let mut settings=App::with_path(path.clone(),false,true,false);
+     settings.hotkey=Some(0x4a);
+     send(&mut settings,Message::PreviewCleanup);
+     send(&mut settings,Message::ApplyCleanup);
+     assert_eq!(db.count().unwrap(),0);
+     assert!(settings.notice.contains("Удалено: 1")&&settings.watch.is_none()&&settings.rows.is_empty());
+     drop(quick);drop(db);
+     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+ }
+ #[test]
+ fn manual_cleanup_history_ignores_search_requires_fresh_review_and_keeps_protected() {
+     let (path,mut db)=fixture();
+     let now=now_ms();
+     for name in ["hidden old","visible favorite","pinned","new favorite"] {
+         db.save(&clip(name),now-16*86400000).unwrap();
+     }
+     let key=|v:&str| storage::storage::digest(&storage::storage::encode(&clip(v)).unwrap());
+     db.set_flag(&key("visible favorite"),false,true).unwrap();
+     db.set_flag(&key("pinned"),true,true).unwrap();
+     db.save(&clip("younger"),now-10*86400000).unwrap();
+     let mut a=App::with_path(path.clone(),true,false,false);
+     send(&mut a,Message::Query("visible".into()));
+     send(&mut a,Message::Filter(4));
+     assert_eq!(a.rows.len(),1);
+     send(&mut a,Message::Menu(true));drop(a.view());
+     send(&mut a,Message::PreviewCleanup);
+     let p=&a.cleanup.as_ref().unwrap().plan;
+     assert_eq!((p.days(),p.remove(),p.keep()),(14,2,3));
+     assert_eq!(a.title(),"AppShelf — Clipboard (5)");
+     let mut s=App::with_path(path.clone(),true,true,false);
+     s.hotkey=Some(0x4a);
+     send(&mut s,Message::CleanupDays(7));
+     send(&mut a,Message::ApplyCleanup);
+     let p=a.cleanup.as_ref().unwrap();
+     assert!(p.changed);
+     assert_eq!((p.plan.days(),p.plan.remove(),p.plan.keep()),(7,3,2));
+     send(&mut a,Message::ApplyCleanup);
+     assert_eq!(db.count().unwrap(),5);
+     send(&mut a,Message::PreviewCleanup);
+     db.set_flag(&key("new favorite"),false,true).unwrap();
+     send(&mut a,Message::Tick);
+     send(&mut a,Message::ApplyCleanup);
+     assert!(a.cleanup.as_ref().unwrap().changed);
+     assert_eq!(db.count().unwrap(),5);
+     drop(a.view());
+     send(&mut a,Message::PreviewCleanup);
+     send(&mut a,Message::ApplyCleanup);
+     assert!(a.cleanup.is_none()&&a.notice.contains("Deleted: 2")&&a.notice.contains("history: 3"));
+     assert_eq!((a.query.as_str(),a.filter,a.rows.len()),("visible",4,1));
+     assert_eq!(a.title(),"AppShelf — Clipboard (1)");
+     assert_eq!(db.count().unwrap(),3);
+     for v in ["visible favorite","pinned","new favorite"] {assert!(db.read(&key(v)).unwrap().is_some());}
+     drop(a);drop(db);
+     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
  }
  #[test]fn compact_settings_use_independent_defaults_and_keep_recording_state(){
   let (path,db)=fixture();

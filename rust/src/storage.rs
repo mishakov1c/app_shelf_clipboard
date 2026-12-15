@@ -222,6 +222,84 @@ impl Store{
   tx.commit()?;Ok(())
  }
 }
+
+// Manual cleanup is independent of Limits::days and automatic maintenance.
+// Keep only a non-serializable comparison token and counts in memory; no text,
+// source, payload, per-clip IDs or hashes are exposed to the UI or logs.
+#[derive(PartialEq, Eq)]
+pub struct CleanupPlan {
+    days: u8,
+    remove: usize,
+    keep: usize,
+    token: [u8; 32],
+}
+
+impl CleanupPlan {
+    pub fn days(&self) -> u8 { self.days }
+    pub fn remove(&self) -> usize { self.remove }
+    pub fn keep(&self) -> usize { self.keep }
+    pub(crate) fn empty(days: u8) -> Result<Self> {
+        if !matches!(days, 7 | 14 | 30) { return Err(Error::Invalid); }
+        Ok(Self { days, remove: 0, keep: 0, token: [0; 32] })
+    }
+}
+
+// One SELECT gives the preview a consistent snapshot, including protected
+// entries and every page/filter. PRAGMA data_version is connection-local and
+// cannot compare the read-only preview with a subsequent, separate writer.
+fn cleanup_plan(db: &Connection, days: u8, now: i64) -> Result<CleanupPlan> {
+    let mut plan = CleanupPlan::empty(days)?;
+    let cutoff = now.saturating_sub(i64::from(days) * DAY);
+    let mut token = Sha256::new();
+    let mut query = db.prepare("SELECT id, digest, captured, pinned, favorite FROM history ORDER BY id")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let key = row.get_ref(1)?.as_blob().map_err(|_| Error::Integrity)?;
+        let captured: i64 = row.get(2)?;
+        let pinned: u8 = row.get(3)?;
+        let favorite: u8 = row.get(4)?;
+        if key.len() != 32 || pinned > 1 || favorite > 1 || plan.keep + plan.remove >= MAX_COUNT as usize {
+            return Err(Error::Integrity);
+        }
+        let eligible = pinned == 0 && favorite == 0 && captured < cutoff;
+        if eligible { plan.remove += 1; } else { plan.keep += 1; }
+        token.update(id.to_le_bytes());
+        token.update(key);
+        token.update(captured.to_le_bytes());
+        token.update([pinned, favorite, eligible as u8]);
+    }
+    plan.token = token.finalize().into();
+    Ok(plan)
+}
+
+impl Store {
+    pub(crate) fn preview_cleanup(&self, days: u8, now: i64) -> Result<CleanupPlan> {
+        cleanup_plan(&self.db, days, now)
+    }
+
+    // Some(plan) means the reviewed snapshot changed: nothing was removed.
+    // Never hold the write lock while the user is deciding.
+    pub(crate) fn confirm_cleanup(&mut self, reviewed: &CleanupPlan, now: i64) -> Result<Option<CleanupPlan>> {
+        if reviewed.remove == 0 { return Err(Error::Invalid); }
+        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = cleanup_plan(&tx, reviewed.days, now)?;
+        if current != *reviewed { return Ok(Some(current)); }
+        let before = tx.total_changes();
+        let cutoff = now.saturating_sub(i64::from(reviewed.days) * DAY);
+        let removed = tx.execute(
+            "DELETE FROM history WHERE pinned=0 AND favorite=0 AND captured < ?1",
+            [cutoff],
+        )?;
+        let kept: i64 = tx.query_row("SELECT COUNT(*) FROM history", [], |row| row.get(0))?;
+        if removed != reviewed.remove || kept != reviewed.keep as i64 || tx.total_changes() - before != removed as u64 {
+            return Err(Error::Integrity);
+        }
+        tx.commit()?;
+        Ok(None)
+    }
+}
+
 #[cfg(test)]
 mod tests{
  use super::*;
@@ -234,6 +312,117 @@ mod tests{
  fn key(s:&Snapshot)->[u8;32]{digest(&encode(s).unwrap())}
  fn integrity(s:&Store){assert_eq!(s.db.query_row("PRAGMA integrity_check",[],|r|r.get::<_,String>(0)).unwrap(),"ok");}
  fn make(t:&Temp,count:i64,bytes:i64)->Store{Store::open(&t.path(),Limits{count,bytes,days:30}).unwrap()}
+ #[test]
+ fn manual_cleanup_thresholds_protection_and_no_side_effects() {
+     for days in [7u8,14,30] {
+         let t = Temp::new();
+         let mut s = make(&t,MAX_COUNT,MAX_PAYLOAD);
+         let now = 100 * DAY;
+         let cutoff = now - i64::from(days)*DAY;
+         for (value,time) in [("old",cutoff-1),("favorite",cutoff-1),("pinned",cutoff-1),
+                              ("both",cutoff-1),("boundary",cutoff),("young",cutoff+1)] {
+             s.save(&text(value),time).unwrap();
+         }
+         for v in ["pinned","both"] { s.set_flag(&key(&text(v)),true,true).unwrap(); }
+         for v in ["favorite","both"] { s.set_flag(&key(&text(v)),false,true).unwrap(); }
+         let original = std::fs::read(t.path()).unwrap();
+         let reader = Store::readonly(&t.path()).unwrap().unwrap();
+         for bad in [0,1,13,15,31,255] { assert!(matches!(reader.preview_cleanup(bad,now),Err(Error::Invalid))); }
+         let plan = reader.preview_cleanup(days,now).unwrap();
+         assert_eq!((plan.days(),plan.remove(),plan.keep()),(days,1,5));
+         assert_eq!(std::fs::read(t.path()).unwrap(),original);
+         let mut writer = Store::existing_writer(&t.path()).unwrap();
+         assert!(writer.confirm_cleanup(&plan,now).unwrap().is_none());
+         assert!(s.read(&key(&text("old"))).unwrap().is_none());
+         for v in ["favorite","pinned","both","boundary","young"] {
+             assert_eq!(s.read(&key(&text(v))).unwrap().unwrap(),text(v).parts);
+         }
+         let empty = writer.confirm_cleanup(&plan,now).unwrap().unwrap();
+         assert_eq!((empty.remove(),empty.keep()),(0,5));
+         assert!(matches!(writer.confirm_cleanup(&empty,now),Err(Error::Invalid)));
+         assert_eq!(s.limits.days,30);
+         integrity(&s);
+     }
+ }
+
+ #[test]
+ fn manual_cleanup_races_recheck_identity_not_just_counts() {
+     let t = Temp::new();
+     let mut capture = make(&t,MAX_COUNT,MAX_PAYLOAD);
+     let now = 100*DAY;
+     for v in ["alpha","beta","gamma"] { capture.save(&text(v),now-15*DAY).unwrap(); }
+     capture.set_flag(&key(&text("beta")),false,true).unwrap();
+     let mut manager = Store::existing_writer(&t.path()).unwrap();
+     let p = manager.preview_cleanup(14,now).unwrap();
+     // Swap the favorite: counts stay exactly the same, deletion set differs.
+     capture.set_flag(&key(&text("alpha")),false,true).unwrap();
+     capture.set_flag(&key(&text("beta")),false,false).unwrap();
+     let q = manager.confirm_cleanup(&p,now).unwrap().unwrap();
+     assert_eq!((q.remove(),q.keep()),(2,1));
+     assert_eq!(capture.count().unwrap(),3);
+     capture.set_flag(&key(&text("beta")),true,true).unwrap();
+     let r = manager.confirm_cleanup(&q,now).unwrap().unwrap();
+     assert_eq!((r.remove(),r.keep()),(1,2));
+     capture.save(&text("new"),now).unwrap();
+     let a = manager.confirm_cleanup(&r,now).unwrap().unwrap();
+     assert_eq!((a.remove(),a.keep()),(1,3));
+     capture.save(&text("gamma"),now).unwrap(); // dedup refresh makes it recent
+     let b = manager.confirm_cleanup(&a,now).unwrap().unwrap();
+     assert_eq!((b.remove(),b.keep()),(0,4));
+     assert_eq!(capture.count().unwrap(),4);
+     capture.save(&text("old"),now-15*DAY).unwrap();
+     capture.save(&text("threshold"),now-14*DAY).unwrap();
+     let c = manager.preview_cleanup(14,now).unwrap();
+     let d = manager.confirm_cleanup(&c,now+1).unwrap().unwrap();
+     assert_eq!((c.remove(),d.remove(),capture.count().unwrap()),(1,2,6));
+     assert!(manager.confirm_cleanup(&d,now+2).unwrap().is_none());
+     assert_eq!(capture.count().unwrap(),4);
+     integrity(&capture);
+ }
+
+ #[test]
+ fn manual_cleanup_rolls_back_busy_or_unapproved_changes() {
+     let t = Temp::new();
+     let mut s = make(&t,MAX_COUNT,MAX_PAYLOAD);
+     s.save(&text("old"),0).unwrap();
+     s.save(&text("keep"),0).unwrap();
+     s.set_flag(&key(&text("keep")),false,true).unwrap();
+     let plan = s.preview_cleanup(14,20*DAY).unwrap();
+     let blocker=Connection::open(t.path()).unwrap();
+     blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+     assert!(matches!(s.confirm_cleanup(&plan,20*DAY),Err(Error::Sql(5|6))));
+     blocker.execute_batch("ROLLBACK").unwrap();
+     s.db.execute_batch("CREATE TRIGGER extra AFTER DELETE ON history BEGIN DELETE FROM history WHERE favorite=1; END;").unwrap();
+     assert!(matches!(s.confirm_cleanup(&plan,20*DAY),Err(Error::Integrity)));
+     assert_eq!(s.count().unwrap(),2);
+     s.db.execute_batch("DROP TRIGGER extra").unwrap();
+     assert!(s.confirm_cleanup(&plan,20*DAY).unwrap().is_none());
+     assert_eq!(s.count().unwrap(),1);
+     assert_eq!(s.read(&key(&text("keep"))).unwrap().unwrap(),text("keep").parts);
+     integrity(&s);
+ }
+
+ #[test]
+ fn manual_cleanup_full_history_across_pages() {
+     let t=Temp::new();
+     let mut s=make(&t,MAX_COUNT,MAX_PAYLOAD);
+     let tx=s.db.transaction().unwrap();
+     {
+         let mut insert=tx.prepare("INSERT INTO history(digest,source,captured,payload,bytes,pinned,favorite) VALUES(?1,'synthetic.exe',?2,?3,?4,?5,?6)").unwrap();
+         for i in 0..1110 {
+             let body=encode(&text(&format!("synthetic {i}"))).unwrap();
+             insert.execute(params![&digest(&body)[..],if i<1000 {0} else {20*DAY},&body,body.len(),i<10,(5..15).contains(&i)]).unwrap();
+         }
+     }
+     tx.commit().unwrap();
+     let p=s.preview_cleanup(14,20*DAY).unwrap();
+     assert_eq!((p.remove(),p.keep()),(985,125));
+     assert!(s.confirm_cleanup(&p,20*DAY).unwrap().is_none());
+     assert_eq!(s.count().unwrap(),125);
+     assert_eq!(s.list("",0,true,false).unwrap().len(),10);
+     assert_eq!(s.list("",0,false,true).unwrap().len(),10);
+     integrity(&s);
+ }
  #[test]fn codec_and_dedup(){
   let t=Temp::new();let mut s=make(&t,MAX_COUNT,MAX_PAYLOAD);let mut x=text("test");
   let bytes=encode(&x).unwrap();assert_eq!(&bytes[..12],&[1,0,0,0,7,b'u',b'n',b'i',b'c',b'o',b'd',b'e']);assert_eq!(decode(&bytes).unwrap(),x.parts);
