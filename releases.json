@@ -3,6 +3,26 @@
   "repository": "mishakov1c/app_shelf_clipboard",
   "releases": [
     {
+      "tag_name": "v1.0.0",
+      "body": "# ClipboardPlugin 1.0.0 Stable\r\n\r\n╨б╤В╨░╨▒╨╕╨╗╤М╨╜╤Л╨╣ ╨▓╤Л╨┐╤Г╤Б╨║ ╨╜╨░ ╨╛╤Б╨╜╨╛╨▓╨╡ ╨┐╤А╨╕╨╜╤П╤В╨╛╨╣ preview 0.5.11, ╨▒╨╡╨╖ ╨╕╨╖╨╝╨╡╨╜╨╡╨╜╨╕╤П ╨┐╨╛╨▓╨╡╨┤╨╡╨╜╨╕╤П. ╨Т ╤Б╨╛╤Б╤В╨░╨▓╨╡ ╤Г╤Б╨║╨╛╤А╨╡╨╜╨╜╨╛╨╡ ╨╛╤В╨║╤А╤Л╤В╨╕╨╡ ╨╕╤Б╤В╨╛╤А╨╕╨╕, ╨▒╨╛╨╗╨╡╨╡ ╨║╨╛╨╝╨┐╨░╨║╤В╨╜╤Л╨╡ ╨╛╨║╨╜╨░ ╨╕ ╤А╤Г╤З╨╜╨░╤П ╨╛╤З╨╕╤Б╤В╨║╨░ ╨┐╨╛ ╨▓╨╛╨╖╤А╨░╤Б╤В╤Г ╤Б ╤Б╨╛╤Е╤А╨░╨╜╨╡╨╜╨╕╨╡╨╝ ╨╕╨╖╨▒╤А╨░╨╜╨╜╨╛╨│╨╛ ╨╕ ╨╖╨░╨║╤А╨╡╨┐╨╗╤С╨╜╨╜╨╛╨│╨╛.\r\n\r\n╨в╨╡╤Е╨╜╨╕╤З╨╡╤Б╨║╨╕╨╣ ID, ╤Д╨╛╤А╨╝╨░╤В ╨╕╤Б╤В╨╛╤А╨╕╨╕, ╨╜╨░╤Б╤В╤А╨╛╨╣╨║╨╕ ╨╕ ╨│╨╛╤А╤П╤З╨╕╨╡ ╨║╨╗╨░╨▓╨╕╤И╨╕ ╤Б╨╛╤Е╤А╨░╨╜╤П╤О╤В╤Б╤П ╨┐╤А╨╕ ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╨╕╨╕. ╨и╨╕╤Д╤А╨╛╨▓╨░╨╜╨╕╨╡, PIN ╨╕ ╨╝╨╡╨╢╤Г╤Б╤В╤А╨╛╨╣╤Б╤В╨▓╨╡╨╜╨╜╤Л╨╣ ╨╛╨▒╨╝╨╡╨╜ ╨▓ ╤Н╤В╨╛╤В ╨▓╤Л╨┐╤Г╤Б╨║ ╨╜╨╡ ╨▓╤Е╨╛╨┤╤П╤В.\r\n",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-1.0.0.asplugin",
+          "size": 4668500,
+          "digest": "sha256:ccc60100acde15c001d3b6cae9314689ca21ccb2bf7d76eb3275604533f0fa61",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v1.0.0/ClipboardPlugin-1.0.0.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:c70cb90ba2af737aa59d0c5c5d42b723f20f75cfe62457d6b0ec05808893add7",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v1.0.0/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.5.11",
       "body": "# ClipboardPlugin 0.5.11\r\n\r\n## Русский\r\n\r\n- В истории помещается больше записей. В широком окне поиск и фильтр находятся в одной строке с заголовком, в узком переходят под него.\r\n- Длинный текст в списке занимает одну строку. Формат, время, закрепление и избранное остаются на отдельной строке. Полный текст и изображение можно посмотреть в соседней панели.\r\n- У списка и текстового предпросмотра теперь есть место для полосы прокрутки. Хранение записей и ручная очистка по сроку не изменились.\r\n\r\n## English\r\n\r\n- History fits more entries. Search and filter share the heading row in a wide layout and move below the heading in a narrow window.\r\n- Long summaries stay on one line. The format, time, pin and favorite status have a separate line. The full text or image remains available in the preview pane.\r\n- Both the list and text preview reserve space for their scrollbars. Storage and manual age-based cleanup are unchanged.\r\n\nSource commit: 357b758213870f55037227f03428b7ac9ece253b\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/49567811856\n",
       "draft": false,
