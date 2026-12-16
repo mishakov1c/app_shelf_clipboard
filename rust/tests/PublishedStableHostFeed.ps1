@@ -20,6 +20,12 @@ foreach($prior in @('0.5.6','0.5.11','1.0.0')){
   if($prior -eq '1.0.0'){if($entries.Count -ne 0){throw 'Current version offered again'}; continue}
   if($entries.Count -ne 1){throw 'Stable target missing'}
   $item=$entries[0]
-  if($item.Version -cne '1.0.0' -or $item.Preview -ne $false -or $item.Sha256.ToLowerInvariant() -cne $sha -or $item.Size -ne $len){throw 'Stable offer did not match exact archive'}
+  $f=[Reflection.BindingFlags]'NonPublic,Public,Instance'
+  $entryType=$item.GetType()
+  $version=$entryType.GetField('Version',$f).GetValue($item)
+  $preview=$entryType.GetField('Preview',$f).GetValue($item)
+  $digest=$entryType.GetField('Sha256',$f).GetValue($item)
+  $size=$entryType.GetField('Size',$f).GetValue($item)
+  if($version -cne '1.0.0' -or $preview -ne $false -or $digest.ToLowerInvariant() -cne $sha -or $size -ne $len){throw 'Stable offer did not match exact archive'}
 }
 Write-Host 'PASS exact released AppShelf 2.35.0 selected 1.0.0 Stable from both prior versions at the real static feed route.'
