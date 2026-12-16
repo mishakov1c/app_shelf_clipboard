@@ -24,7 +24,7 @@ namespace AppShelf {
 public static class ClipboardPackageUpgradeTests {
  static void Assert(bool value,string message){if(!value)throw new Exception(message);}
  static string Hash(string path){using(var sha=SHA256.Create())using(var stream=File.OpenRead(path))return BitConverter.ToString(sha.ComputeHash(stream));}
- public static void Run(string package,string published,string fixture,string priorVersion){
+ public static void Run(string package,string published,string fixture,string priorVersion,bool enabledBefore){
   string root=Path.Combine(Path.GetTempPath(),"opencode","ClipboardPackageUpgrade-"+Guid.NewGuid().ToString("N"));
   Directory.CreateDirectory(root);
   try{
@@ -64,9 +64,10 @@ public static class ClipboardPackageUpgradeTests {
     hashes[i]=Hash(path);
    }
    // Sentinels prove installer opacity/byte preservation, not SQLite migration or old executable behavior.
-   store.SetEnabled(id,true);
+   store.SetEnabled(id,enabledBefore);
+   Assert(store.IsEnabled(id)==enabledBefore,"prior enable fixture");
     Assert(store.Install(package,delegate{return true;},id,null,backup,true).Version=="1.0.0","actual candidate upgrade");
-   Assert(!store.List()[0].Enabled,"upgrade disabled until explicit enable");
+   Assert(store.List()[0].Enabled==enabledBefore&&store.IsEnabled(id)==enabledBefore,"stable host must preserve opted-in or opted-out runtime state");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"upgrade changed "+names[i]);
    string[] previous=Directory.GetFiles(Path.Combine(backup,"BeforePluginUpdate"),"*.asplugin");
    Assert(previous.Length==1,"previous package backup");
@@ -79,6 +80,7 @@ public static class ClipboardPackageUpgradeTests {
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"cancellation changed "+names[i]);
     Assert(store.Install(package,delegate{return true;},id,null,backup,true,null,true).Version=="1.0.0","explicit repeat install");
    Assert(Hash(previous[0])==before,"repeat install changed existing backup");
+   Assert(store.IsEnabled(id)==enabledBefore,"repeat install changed startup consent");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"repeat changed "+names[i]);
    bool rejected=false;
    try{store.Install(package,delegate{return true;},id,null,backup,true,new string('0',64));}catch(InvalidDataException){rejected=true;}
@@ -86,7 +88,7 @@ public static class ClipboardPackageUpgradeTests {
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"failed install changed "+names[i]);
    string inventory=Encoding.UTF8.GetString(store.CaptureBackup());
    Assert(!inventory.Contains("synthetic-sentinel")&&!inventory.Contains("history.sqlite"),"history leaked into backup");
-    if(actual)Console.WriteLine("PASS: published "+priorVersion+" to 1.0.0 with AppShelf installer; synthetic SQLite, exclusions, both shortcuts, three sentinels and prior archive preserved");
+    if(actual)Console.WriteLine("PASS: published "+priorVersion+" to 1.0.0 with AppShelf installer, enabled-before="+enabledBefore+"; synthetic SQLite, exclusions, both shortcuts, three sentinels and prior archive preserved");
     else Console.WriteLine("PASS: actual Clipboard beta archive, synthetic 0.5.11 manifest upgrade/reinstall/hash refusal; seven data sentinels and prior backup unchanged; no private data in backup");
   }finally{Directory.Delete(root,true);}
  }
@@ -98,6 +100,10 @@ public static class ClipboardPackageUpgradeTests {
  $result=$provider.CompileAssemblyFromSource($parameters,[string[]]@($source,$harness))
  if($result.Errors.HasErrors){throw ($result.Errors|Out-String)}
  $run=$result.CompiledAssembly.GetType('AppShelf.ClipboardPackageUpgradeTests').GetMethod('Run')
- $run.Invoke($null,[object[]]@($packagePath,'','','0.5.11'))
- if($PreviousPackage){$run.Invoke($null,[object[]]@($packagePath,$PreviousPackage,$FixtureDirectory,$PreviousVersion))}
+ $run.Invoke($null,[object[]]@($packagePath,'','','0.5.11',$true))
+ if($PreviousPackage){
+  foreach($enabledBefore in @($true,$false)){
+   $run.Invoke($null,[object[]]@($packagePath,$PreviousPackage,$FixtureDirectory,$PreviousVersion,$enabledBefore))
+  }
+ }
 }finally{$provider.Dispose()}
