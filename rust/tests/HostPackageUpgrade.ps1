@@ -1,13 +1,14 @@
 # Adapted from AppShelf 2.27.0 tests/ClipboardPackageUpgrade.Tests.ps1; identical installer assertions, updated versions and explicit host source path.
 # Actual candidate archive and installer, disposable synthetic data. Never execute a plugin.
-param([Parameter(Mandatory=$true)][string]$HostSourceDirectory,[Parameter(Mandatory=$true)][string]$Package,[string]$PreviousPackage,[string]$FixtureDirectory)
+param([Parameter(Mandatory=$true)][string]$HostSourceDirectory,[Parameter(Mandatory=$true)][string]$Package,[string]$PreviousPackage,[string]$FixtureDirectory,[ValidateSet('0.5.6','0.5.11')][string]$PreviousVersion='0.5.11')
 $ErrorActionPreference='Stop'
 if(-not $Package){Write-Output 'SKIP: actual package integration is run by ClipboardPlugin CI with -Package.';return}
 $root=$HostSourceDirectory
 $packagePath=(Resolve-Path -LiteralPath $Package).Path
 if($PreviousPackage){
  if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows'){throw 'Hosted upgrade fixture only'}
- if((Get-FileHash -LiteralPath $PreviousPackage -Algorithm SHA256).Hash.ToLowerInvariant() -cne '0e2be04ef8986ba23413d4b74ed892614417e396323ec26add9ab9fd16e9fc00'){throw 'Unexpected public 0.5.10 archive'}
+ $expected = @{ '0.5.6'='b91da52e75f32293924a5807d7a62b9be5d2d9e37814864a3cf2efe6e8825697'; '0.5.11'='37faf569a898c7de98010ba5b30f74a08eeadd91415ec6b471da4e8c86214334' }[$PreviousVersion]
+ if((Get-FileHash -LiteralPath $PreviousPackage -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected){throw 'Unexpected previous public archive'}
  if($FixtureDirectory -cne (Join-Path $env:RUNNER_TEMP 'clipboard-upgrade-synthetic')){throw 'Wrong synthetic profile'}
 }
 $provider=New-Object Microsoft.CSharp.CSharpCodeProvider
@@ -23,7 +24,7 @@ namespace AppShelf {
 public static class ClipboardPackageUpgradeTests {
  static void Assert(bool value,string message){if(!value)throw new Exception(message);}
  static string Hash(string path){using(var sha=SHA256.Create())using(var stream=File.OpenRead(path))return BitConverter.ToString(sha.ComputeHash(stream));}
- public static void Run(string package,string published,string fixture){
+ public static void Run(string package,string published,string fixture,string priorVersion){
   string root=Path.Combine(Path.GetTempPath(),"opencode","ClipboardPackageUpgrade-"+Guid.NewGuid().ToString("N"));
   Directory.CreateDirectory(root);
   try{
@@ -35,8 +36,8 @@ public static class ClipboardPackageUpgradeTests {
      using(var src=entry.Open())using(var dest=output.CreateEntry(entry.FullName).Open()){
       if(entry.FullName=="plugin.json"){
        string manifest;using(var reader=new StreamReader(src))manifest=reader.ReadToEnd();
-        Assert(manifest.Contains("\"version\": \"0.5.11\""),"candidate version");
-        byte[] bytes=Encoding.UTF8.GetBytes(manifest.Replace("\"version\": \"0.5.11\"","\"version\": \"0.5.10\""));
+        Assert(manifest.Contains("\"version\": \"1.0.0\""),"candidate version");
+        byte[] bytes=Encoding.UTF8.GetBytes(manifest.Replace("\"version\": \"1.0.0\"","\"version\": \"0.5.11\""));
        dest.Write(bytes,0,bytes.Length);
       }else src.CopyTo(dest);
      }
@@ -45,7 +46,7 @@ public static class ClipboardPackageUpgradeTests {
    bool actual=!String.IsNullOrEmpty(published);
    if(actual)old=published; // Only the pinned archive is installed; no downloaded code runs.
    var store=new PluginPackageStore(Path.Combine(root,"profile"));
-   Assert(store.Install(old,delegate{return true;}).Version=="0.5.10","old package install");
+   Assert(store.Install(old,delegate{return true;}).Version==priorVersion,"old package install");
    string data=store.GetDataDirectory(id),backup=Path.Combine(root,"backup");
    Directory.CreateDirectory(backup);
    string[] names={"history.sqlite","privacy.json","settings.json","manager.json","recording.json","hotkey.json","history-hotkey.json"};
@@ -64,29 +65,29 @@ public static class ClipboardPackageUpgradeTests {
    }
    // Sentinels prove installer opacity/byte preservation, not SQLite migration or old executable behavior.
    store.SetEnabled(id,true);
-    Assert(store.Install(package,delegate{return true;},id,null,backup,true).Version=="0.5.11","actual candidate upgrade");
+    Assert(store.Install(package,delegate{return true;},id,null,backup,true).Version=="1.0.0","actual candidate upgrade");
    Assert(!store.List()[0].Enabled,"upgrade disabled until explicit enable");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"upgrade changed "+names[i]);
    string[] previous=Directory.GetFiles(Path.Combine(backup,"BeforePluginUpdate"),"*.asplugin");
    Assert(previous.Length==1,"previous package backup");
-   Assert(PluginPackageStore.ReadArchivedManifest(previous[0],id).Version=="0.5.10","old package backup validated");
+   Assert(PluginPackageStore.ReadArchivedManifest(previous[0],id).Version==priorVersion,"old package backup validated");
    string before=Hash(previous[0]);
    bool equalRejected=false;
    try{store.Install(package,delegate{return true;},id,null,backup,true);}catch(InvalidDataException){equalRejected=true;}
    Assert(equalRejected,"same version requires explicit reinstall permission");
    Assert(store.Install(package,delegate{return false;},id,null,backup,true,null,true)==null,"reinstall cancellation");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"cancellation changed "+names[i]);
-    Assert(store.Install(package,delegate{return true;},id,null,backup,true,null,true).Version=="0.5.11","explicit repeat install");
+    Assert(store.Install(package,delegate{return true;},id,null,backup,true,null,true).Version=="1.0.0","explicit repeat install");
    Assert(Hash(previous[0])==before,"repeat install changed existing backup");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"repeat changed "+names[i]);
    bool rejected=false;
    try{store.Install(package,delegate{return true;},id,null,backup,true,new string('0',64));}catch(InvalidDataException){rejected=true;}
-    Assert(rejected&&store.ReadInstalled(id).Version=="0.5.11","bad hash did not preserve installed version");
+    Assert(rejected&&store.ReadInstalled(id).Version=="1.0.0","bad hash did not preserve installed version");
    for(int i=0;i<names.Length;i++)Assert(Hash(Path.Combine(data,names[i]))==hashes[i],"failed install changed "+names[i]);
    string inventory=Encoding.UTF8.GetString(store.CaptureBackup());
    Assert(!inventory.Contains("synthetic-sentinel")&&!inventory.Contains("history.sqlite"),"history leaked into backup");
-    if(actual)Console.WriteLine("PASS: published 0.5.10 to 0.5.11 with AppShelf installer; synthetic SQLite, exclusions, both shortcuts, three sentinels and prior archive preserved");
-    else Console.WriteLine("PASS: actual Clipboard beta archive, synthetic 0.5.10 manifest upgrade/reinstall/hash refusal; seven data sentinels and prior backup unchanged; no private data in backup");
+    if(actual)Console.WriteLine("PASS: published "+priorVersion+" to 1.0.0 with AppShelf installer; synthetic SQLite, exclusions, both shortcuts, three sentinels and prior archive preserved");
+    else Console.WriteLine("PASS: actual Clipboard beta archive, synthetic 0.5.11 manifest upgrade/reinstall/hash refusal; seven data sentinels and prior backup unchanged; no private data in backup");
   }finally{Directory.Delete(root,true);}
  }
 }}
@@ -97,6 +98,6 @@ public static class ClipboardPackageUpgradeTests {
  $result=$provider.CompileAssemblyFromSource($parameters,[string[]]@($source,$harness))
  if($result.Errors.HasErrors){throw ($result.Errors|Out-String)}
  $run=$result.CompiledAssembly.GetType('AppShelf.ClipboardPackageUpgradeTests').GetMethod('Run')
- $run.Invoke($null,[object[]]@($packagePath,'',''))
- if($PreviousPackage){$run.Invoke($null,[object[]]@($packagePath,$PreviousPackage,$FixtureDirectory))}
+ $run.Invoke($null,[object[]]@($packagePath,'','','0.5.11'))
+ if($PreviousPackage){$run.Invoke($null,[object[]]@($packagePath,$PreviousPackage,$FixtureDirectory,$PreviousVersion))}
 }finally{$provider.Dispose()}

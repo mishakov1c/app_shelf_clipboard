@@ -32,8 +32,8 @@ jobs:
           RELEASE_COMMIT: ${{ github.event.head_commit.message }}
         run: |
           $m=Get-Content ../plugin.json -Raw | ConvertFrom-Json
-          if($m.version -cne '0.5.11' -or $m.id -cne 'mishakov1c.clipboard'){throw 'Manifest release identity mismatch'}
-          if(-not (Get-Content src/lib.rs -Raw).Contains('CANDIDATE_VERSION:&str="0.5.11"')){throw 'IPC version mismatch'}
+          if($m.version -cne '1.0.0' -or $m.id -cne 'mishakov1c.clipboard'){throw 'Manifest release identity mismatch'}
+          if(-not (Get-Content src/lib.rs -Raw).Contains('CANDIDATE_VERSION:&str="1.0.0"')){throw 'IPC version mismatch'}
           if(($env:RELEASE_COMMIT -like 'release-beta: ClipboardPlugin *') -and
              ($env:RELEASE_COMMIT -split '\r?\n')[0] -cne "release-beta: ClipboardPlugin $($m.version)"){throw 'Release commit mismatch'}
       - uses: actions/checkout@v5
@@ -41,6 +41,12 @@ jobs:
           repository: mishakov1c/app_shelf
           ref: 81bab5e29a31a55535d05541468e0448c9ae49cb
           path: host
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/app_shelf
+          ref: 533338fe3ed1852726ee15a53981867f844dde83
+          path: stable-host
           persist-credentials: false
       - name: Build separate host and Iced UI
         shell: pwsh
@@ -131,30 +137,37 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Canonical build failed'}
           pwsh -NoProfile -STA -File MeasureIntegrated.ps1 -Exe target/production/release/clipboard_integrated_host.exe -Report "$env:RUNNER_TEMP/integrated-report/candidate" -CandidateOnly
           if($LASTEXITCODE -ne 0){throw 'Canonical acceptance failed'}
-          $package=Join-Path $env:GITHUB_WORKSPACE 'artifacts/ClipboardPlugin-0.5.11.asplugin'
+          $package=Join-Path $env:GITHUB_WORKSPACE 'artifacts/ClipboardPlugin-1.0.0.asplugin'
           powershell -NoProfile -ExecutionPolicy Bypass -File tests/DiagnosticPackageSmoke.ps1 -Package $package
           if($LASTEXITCODE -ne 0){throw 'Packaged RU/EN IPC failed'}
           powershell -NoProfile -ExecutionPolicy Bypass -File tests/NativePackageAudit.ps1 -Package $package
           if($LASTEXITCODE -ne 0){throw 'Native package audit failed'}
-          $previous=Join-Path $env:RUNNER_TEMP 'ClipboardPlugin-0.5.10.asplugin'
-          $profileFixture=Join-Path $env:RUNNER_TEMP 'clipboard-upgrade-synthetic'
-          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 120 --output $previous 'https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v0.5.10/ClipboardPlugin-0.5.10.asplugin'
-          if($LASTEXITCODE -ne 0){throw 'Previous public preview unavailable'}
-          powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests/HostPackageUpgrade.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package -PreviousPackage $previous -FixtureDirectory $profileFixture
-          if($LASTEXITCODE -ne 0){throw 'Actual host package upgrade/reinstall failed'}
+          $fixture=Join-Path $env:RUNNER_TEMP 'clipboard-upgrade-synthetic'
+          foreach($version in @('0.5.6','0.5.11')){
+            $previous=Join-Path $env:RUNNER_TEMP "ClipboardPlugin-$version.asplugin"
+            curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 120 --output $previous "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v$version/ClipboardPlugin-$version.asplugin"
+            if($LASTEXITCODE -ne 0){throw 'Previous public package unavailable'}
+            powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests/HostPackageUpgrade.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/stable-host" -Package $package -PreviousPackage $previous -PreviousVersion $version -FixtureDirectory $fixture
+            if($LASTEXITCODE -ne 0){throw "Actual host package upgrade/reinstall failed for $version"}
+          }
+          $hostExe=Join-Path $env:RUNNER_TEMP 'AppShelf-2.35.0.exe'
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 120 --output $hostExe 'https://github.com/mishakov1c/app_shelf/releases/download/2.35.0/AppShelf.exe'
+          if($LASTEXITCODE -ne 0){throw 'Official stable host unavailable'}
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests/PublishedStableHostFeed.ps1 -HostExe $hostExe -Package $package
+          if($LASTEXITCODE -ne 0){throw 'Actual released stable host update selection failed'}
           powershell -NoProfile -STA -ExecutionPolicy Bypass -File HostRuntime.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package -Candidate
           if($LASTEXITCODE -ne 0){throw 'Canonical AppShelf lifecycle failed'}
           powershell -NoProfile -ExecutionPolicy Bypass -File UpdateFeed.ps1 -HostSourceDirectory "$env:GITHUB_WORKSPACE/host" -Package $package
           if($LASTEXITCODE -ne 0){throw 'Actual AppShelf update selection failed'}
-          $releaseDir=Join-Path $env:RUNNER_TEMP 'rust-preview-release'
+          $releaseDir=Join-Path $env:RUNNER_TEMP 'rust-stable-candidate'
           New-Item -ItemType Directory -Path $releaseDir | Out-Null
-          $name='ClipboardPlugin-0.5.11.asplugin'
+          $name='ClipboardPlugin-1.0.0.asplugin'
           $dest=Join-Path $releaseDir $name
           Copy-Item -LiteralPath $package -Destination $dest
           $hash=(Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
           if($hash -ne (Get-FileHash -Algorithm SHA256 $package).Hash.ToLowerInvariant()){throw 'Tested package copy differs'}
           "$hash  $name" | Set-Content -Encoding ascii (Join-Path $releaseDir 'SHA256SUMS.txt')
-          Copy-Item RELEASE-NOTES-0.5.11.md (Join-Path $releaseDir 'RELEASE-NOTES.md')
+          Copy-Item RELEASE-NOTES-1.0.0.md (Join-Path $releaseDir 'RELEASE-NOTES.md')
           Write-Host "Tested candidate SHA256: $hash"
       - name: Preserve resolved dependency lock
         if: always()
@@ -163,11 +176,11 @@ jobs:
           name: rust-cargo-lock
           path: rust/Cargo.lock
           if-no-files-found: warn
-      - name: Preserve tested preview package
+      - name: Preserve tested stable candidate
         uses: actions/upload-artifact@v4
         with:
-          name: clipboard-rust-0.5.11
-          path: ${{ runner.temp }}/rust-preview-release/
+          name: clipboard-rust-1.0.0
+          path: ${{ runner.temp }}/rust-stable-candidate/
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v4
