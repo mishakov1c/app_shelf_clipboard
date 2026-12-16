@@ -7,19 +7,19 @@ Write-Host "Official AppShelf 2.35.0 Authenticode: $((Get-AuthenticodeSignature 
 $repo='mishakov1c/app_shelf_clipboard'
 $type=[Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $HostExe).Path).GetType('AppShelf.AppUpdate',$true)
 $flags=[Reflection.BindingFlags]'NonPublic,Public,Static'
-$feedAddress=$type.GetMethod('PublicFeedAddress',$flags).Invoke($null,[object[]]@($repo))
+$feedAddress=$type.GetMethod('PublicFeedAddress',$flags).Invoke($null,[string[]]@($repo))
 if($feedAddress -cne 'https://raw.githubusercontent.com/mishakov1c/app_shelf_clipboard/update-feed/releases.json'){throw 'Released host update route changed'}
 $sha=(Get-FileHash -LiteralPath $Package -Algorithm SHA256).Hash.ToLowerInvariant()
 $len=(Get-Item -LiteralPath $Package).Length
 $asset=@{name='ClipboardPlugin-1.0.0.asplugin';size=$len;digest="sha256:$sha";browser_download_url="https://github.com/$repo/releases/download/v1.0.0/ClipboardPlugin-1.0.0.asplugin"}
 $top=@{schema=1;repository=$repo;releases=@(@{tag_name='v1.0.0';draft=$false;prerelease=$false;assets=@($asset)})}
-$json=$type.GetMethod('ValidatePublicFeedJson',$flags).Invoke($null,[object[]]@(($top|ConvertTo-Json -Depth 10 -Compress),$repo))
+$json=$type.GetMethod('ValidatePublicFeedJson',$flags).Invoke($null,[string[]]@(($top|ConvertTo-Json -Depth 10 -Compress),$repo))
 $selector=$type.GetMethod('SelectPluginReleasesFromJson',$flags)
 foreach($prior in @('0.5.6','0.5.11','1.0.0')){
-  $entries=@($selector.Invoke($null,[object[]]@($json,$repo,$prior)))
+  $entries=@($selector.Invoke($null,[string[]]@($json,$repo,$prior)))
   if($prior -eq '1.0.0'){if($entries.Count -ne 0){throw 'Current version offered again'}; continue}
   if($entries.Count -ne 1){throw 'Stable target missing'}
-  $item=$entries[0]
+  $item=$entries[0].PSObject.BaseObject
   $f=[Reflection.BindingFlags]'NonPublic,Public,Instance'
   $entryType=$item.GetType()
   $version=$entryType.GetField('Version',$f).GetValue($item)
