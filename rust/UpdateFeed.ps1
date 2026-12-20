@@ -7,7 +7,7 @@ $hash=(Get-FileHash -Algorithm SHA256 $Package).Hash.ToLowerInvariant()
 $size=(Get-Item $Package).Length
 $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $Package).Path)
 try{$reader=[IO.StreamReader]::new($archive.GetEntry('plugin.json').Open());try{$m=$reader.ReadToEnd()|ConvertFrom-Json}finally{$reader.Dispose()}}finally{$archive.Dispose()}
-if($m.id -cne 'mishakov1c.clipboard' -or $m.version -cne '1.0.0' -or $m.update.provider -cne 'github' -or $m.update.repository -cne 'mishakov1c/app_shelf_clipboard'){throw 'Update manifest mismatch'}
+if($m.id -cne 'mishakov1c.clipboard' -or $m.version -cne '1.0.1' -or $m.update.provider -cne 'github' -or $m.update.repository -cne 'mishakov1c/app_shelf_clipboard'){throw 'Update manifest mismatch'}
 $provider=New-Object Microsoft.CSharp.CSharpCodeProvider
 try{
  $harness=@'
@@ -46,6 +46,20 @@ public static class FeedTest {
    if(batch.Checked!=1||batch.Failed!=0||batch.Available.Count!=(enabled?1:0))throw new Exception("Preview setting mismatch for installed 0.5.11");
    if(enabled&&(!batch.Available[0].Preview||batch.Available[0].Version!="1.0.0"||batch.Available[0].Installed!="0.5.11"))throw new Exception("Expected preview update 0.5.11 to 1.0.0");
   }
+  string released=Release(repo,"v1.0.0","ClipboardPlugin-1.0.0.asplugin","ccc60100acde15c001d3b6cae9314689ca21ccb2bf7d76eb3275604533f0fa61",4668500,false);
+  string candidate=Release(repo,"v1.0.1","ClipboardPlugin-1.0.1.asplugin",digest,size,true);
+  string catalog="["+candidate+","+released+","+priorPreview+","+previous+"]";
+  var offered=AppUpdate.SelectPluginReleasesFromJson(catalog,repo,"1.0.0");
+  if(offered.Length!=1||!offered[0].Preview||offered[0].Version!="1.0.1"||offered[0].Asset!="ClipboardPlugin-1.0.1.asplugin"||offered[0].Sha256.ToLowerInvariant()!=digest||offered[0].Size!=size)throw new Exception("1.0.1 preview mismatch");
+  if(AppUpdate.SelectPluginReleasesFromJson(catalog,repo,"1.0.1").Length!=0)throw new Exception("1.0.1 offered again");
+  var installedStable=new AppUpdate.AutoTarget { Id="mishakov1c.clipboard", Name="ClipboardPlugin", Repository=repo, Installed="1.0.0" };
+  foreach(bool enabled in new[]{false,true}){
+   var batch=AppUpdate.CollectAutomatic("0.0.0",false,false,enabled,new[]{installedStable},null,
+    delegate(string repository,string installed){return AppUpdate.SelectPluginReleasesFromJson(catalog,repository,installed);},System.Threading.CancellationToken.None);
+   if(batch.Checked!=1||batch.Failed!=0||batch.Available.Count!=(enabled?1:0))throw new Exception("Preview setting mismatch for installed 1.0.0");
+   if(enabled&&(!batch.Available[0].Preview||batch.Available[0].Version!="1.0.1"||batch.Available[0].Installed!="1.0.0"))throw new Exception("Expected preview update 1.0.0 to 1.0.1");
+  }
+  Console.WriteLine("PASS actual AppShelf automatic selection: 1.0.0 to 1.0.1 only with plugin previews enabled");
   Console.WriteLine("PASS actual AppShelf automatic selection: 0.5.11 to 1.0.0 only with plugin previews enabled; stable remains 0.5.6");
   Console.WriteLine("PASS actual AppShelf release selection: canonical ID feed, historic preview ignored, future version selected");
  }

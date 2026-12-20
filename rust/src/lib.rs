@@ -14,7 +14,7 @@ pub mod lab_startup;
 use diagnostics::Outcome;
 pub const CANDIDATE:bool=cfg!(feature="candidate");
 pub const CANDIDATE_ID:&str="mishakov1c.clipboard";
-pub const CANDIDATE_VERSION:&str="1.0.0";
+pub const CANDIDATE_VERSION:&str="1.0.1";
 pub const TEST_BUILD_ID:&str=CANDIDATE_VERSION;
 use storage::{Part,Snapshot,Limits};
 type Hwnd=*mut c_void;
