@@ -3,6 +3,26 @@
   "repository": "mishakov1c/app_shelf_clipboard",
   "releases": [
     {
+      "tag_name": "v1.0.1",
+      "body": "# ClipboardPlugin 1.0.1 · Предварительная версия\r\n\r\nПри открытии полной истории через индикатор или Ctrl+Shift+H плагин загружает первые 100 записей. Сразу виден общий счётчик. Поиск и фильтры работают по всей истории. Если выделена запись только с изображением PNG, плагин использует уже открытое изображение для миниатюры.\r\n\r\nНа стенде Windows с 5 000 записями и 20 изображениями повторное открытие после закрытия окна ускорилось примерно на 28 мс по медиане пяти запусков. На первом запуске результаты различались. [Подробности замеров](https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/50589257579).\r\n\r\nФормат базы, настройки, горячие клавиши и качество исходных изображений сохранены. Для автоматической проверки этой версии включите предварительные обновления плагинов в AppShelf.\r\n\nSource commit: f9cac0788cc71d42a94b9642f2fd94a5432d29fe\n\nCI: https://github.com/mishakov1c/app_shelf_clipboard/actions/runs/50603941512\n",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "ClipboardPlugin-1.0.1.asplugin",
+          "size": 4668784,
+          "digest": "sha256:7d9c176335b5c3d430cd63d062831607cee353a6ad09e4ae8b724e6fb805a611",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v1.0.1/ClipboardPlugin-1.0.1.asplugin"
+        },
+        {
+          "name": "SHA256SUMS.txt",
+          "size": 98,
+          "digest": "sha256:9d46a334cb7b76723383d09732cf5e232d5ebe02bb079ed310fb62bb4f438797",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf_clipboard/releases/download/v1.0.1/SHA256SUMS.txt"
+        }
+      ]
+    },
+    {
       "tag_name": "v1.0.0",
       "body": "# ClipboardPlugin 1.0.0 Stable\r\n\r\nСтабильный выпуск на основе принятой preview 0.5.11, без изменения поведения. В составе ускоренное открытие истории, более компактные окна и ручная очистка по возрасту с сохранением избранного и закреплённого.\r\n\r\nТехнический ID, формат истории, настройки и горячие клавиши сохраняются при обновлении. Шифрование, PIN и межустройственный обмен в этот выпуск не входят.\r\n",
       "draft": false,
