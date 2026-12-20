@@ -151,8 +151,20 @@ impl Store{
   match key{Some(k)=>self.read(&k.try_into().map_err(|_|Error::Integrity)?),None=>Ok(None)}
  }
  pub fn list(&self,query:&str,filter:i64,favorites:bool,pinned:bool)->Result<Vec<Metadata>>{
-  let mut stmt=self.db.prepare("SELECT id,digest,source,captured,bytes,pinned,favorite,summary,formats FROM history WHERE (?1=0 OR (formats & ?1)<>0) AND (?2=0 OR favorite=1) AND (?3=0 OR pinned=1) ORDER BY pinned DESC,captured DESC,id DESC")?;
-  let rows=stmt.query_map(params![filter,favorites,pinned],|r|{
+  self.list_bounded(query,filter,favorites,pinned,-1)
+ }
+ // The unfiltered manager needs only the first page and a count at startup.
+ // Keep both reads in the same SQLite snapshot even while the host is recording.
+ pub(crate) fn first_page(&self,limit:usize)->Result<(Vec<Metadata>,usize)>{
+  let tx=self.db.unchecked_transaction()?;
+  let total=usize::try_from(self.count()?).map_err(|_|Error::Integrity)?;
+  let rows=self.list_bounded("",0,false,false,i64::try_from(limit).map_err(|_|Error::Invalid)?)?;
+  tx.commit()?;
+  Ok((rows,total))
+ }
+ fn list_bounded(&self,query:&str,filter:i64,favorites:bool,pinned:bool,limit:i64)->Result<Vec<Metadata>>{
+  let mut stmt=self.db.prepare("SELECT id,digest,source,captured,bytes,pinned,favorite,summary,formats FROM history WHERE (?1=0 OR (formats & ?1)<>0) AND (?2=0 OR favorite=1) AND (?3=0 OR pinned=1) ORDER BY pinned DESC,captured DESC,id DESC LIMIT ?4")?;
+  let rows=stmt.query_map(params![filter,favorites,pinned,limit],|r|{
    let key:Vec<u8>=r.get(1)?;let key=key.try_into().map_err(|_|rusqlite::Error::InvalidQuery)?;
    Ok(Metadata{id:r.get(0)?,key,source:r.get(2)?,captured:r.get(3)?,bytes:r.get(4)?,pinned:r.get(5)?,favorite:r.get(6)?,summary:r.get(7)?,formats:r.get(8)?})
   })?.collect::<std::result::Result<Vec<_>,_>>()?;

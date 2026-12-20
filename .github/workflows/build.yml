@@ -1,7 +1,7 @@
 name: ClipboardPlugin Rust build and acceptance
 on:
   push:
-    branches: ['experiment/native-clipboard-benchmark', 'feature/**', 'fix/**', 'main']
+    branches: ['codex/cb-001-history-latency', 'experiment/native-clipboard-benchmark', 'feature/**', 'fix/**', 'main']
     paths:
       - 'rust/**'
       - 'plugin.json'

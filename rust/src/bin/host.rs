@@ -279,6 +279,7 @@ fn main(){
        let target=storage::restore::snapshot_target();if storage::CANDIDATE&&target.is_some(){drop(std::mem::take(&mut quick));}
        let _=quick.show(path,session.en,2,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,history_hotkey,settings_enabled:false,target,recording});
       }else if history_hotkey!=0&&key==history_hotkey&&msg.wparam==history_hotkey_id as usize{
+       #[cfg(not(feature="candidate"))]storage::lab_startup::mark("dispatch",0);
        let _=history.show(path,session.en,0,UiContext{dispatcher:handle,tx:&ui_tx,hotkey,history_hotkey,settings_enabled:controls,target:None,recording});
       }
      }

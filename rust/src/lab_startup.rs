@@ -39,3 +39,8 @@ pub fn mark(stage: &'static str, count: usize) {
 pub fn eager() -> bool {
     enabled() && std::env::var("APPSHELF_LAB_TIMING_EAGER").as_deref() == Ok("1")
 }
+
+// Old all-rows startup for the paired lab comparison only.
+pub fn legacy_list() -> bool {
+    enabled() && std::env::var("APPSHELF_LAB_ALL_ROWS").as_deref() == Ok("1")
+}

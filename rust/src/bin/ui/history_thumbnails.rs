@@ -62,7 +62,8 @@ impl Thumbnails {
         }
     }
 
-    pub(super) fn prime(&mut self, db: &Store, rows: &[Row], quick: bool, window_height: f32) {
+    pub(super) fn prime(&mut self, db: &Store, rows: &[Row], quick: bool, window_height: f32,
+                        selected_png: Option<&image::Handle>) {
         // Quick access retains its own original loading and navigation policy.
         if quick {
             self.fill(db, rows);
@@ -75,10 +76,17 @@ impl Thumbnails {
         }
         // Before layout, the whole window height is a conservative upper bound.
         let (top, height, content) = self.viewport.unwrap_or((0.0, window_height, 0.0));
-        self.fill(
-            db,
-            &rows[band(rows.len(), top, height.max(window_height), content)],
-        );
+        let visible = band(rows.len(), top, height.max(window_height), content);
+        // Only the first row can be preselected here. Do not change the
+        // thumbnail format choice for multi-format entries or offscreen rows.
+        if visible.contains(&0) {
+            if let Some(image::Handle::Rgba { width, height, pixels, .. }) = selected_png {
+                if let Some(rgba) = clipboard_integrated_lab::preview::rgba_thumb(*width, *height, pixels.as_ref()) {
+                    self.page.insert(rows[0].id, Some(image::Handle::from_rgba(THUMB_WIDTH, THUMB_HEIGHT, rgba)));
+                }
+            }
+        }
+        self.fill(db, &rows[visible]);
     }
 
     pub(super) fn resized(&mut self, path: &Path, rows: &[Row], height: f32) {

@@ -37,6 +37,13 @@ fn png_pixels(b:&[u8])->Option<(usize,usize,usize,Vec<u8>)>{
  Some((w,h,channels,data))
 }
 fn pixel(data:&[u8],channels:usize,p:usize)->[u8;4]{match channels{1=>[data[p],data[p],data[p],255],2=>[data[p],data[p],data[p],data[p+1]],3=>[data[p],data[p+1],data[p+2],255],_=>[data[p],data[p+1],data[p+2],data[p+3]]}}
+/// Reuse an already validated, native-size preview for the selected PNG.
+pub fn rgba_thumb(width:u32,height:u32,rgba:&[u8])->Option<Vec<u8>>{
+ let (w,h)=(width as usize,height as usize);
+ dimensions(w,h)?;
+ if w.checked_mul(h)?.checked_mul(4)?!=rgba.len(){return None;}
+ Some(thumbnail(w,h,|x,y|pixel(rgba,4,(y*w+x)*4)))
+}
 pub fn png_thumb(b:&[u8])->Option<Vec<u8>>{
  let (w,h,channels,data)=png_pixels(b)?;
  Some(thumbnail(w,h,|x,y|pixel(&data,channels,(y*w+x)*channels)))

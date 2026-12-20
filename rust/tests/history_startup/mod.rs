@@ -33,9 +33,11 @@ fn prepare_history_startup_cases() {
         };
         let eager = db("eager");
         let viewport = db("viewport");
+        let startup = db("startup");
         fixtures::prepare(&eager, rows, images > 0);
         std::fs::copy(&eager, &viewport).unwrap();
-        for path in [&eager, &viewport] {
+        std::fs::copy(&eager, &startup).unwrap();
+        for path in [&eager, &viewport, &startup] {
             let store = clipboard_integrated_lab::Store::readonly(path)
                 .unwrap()
                 .unwrap();
@@ -63,7 +65,10 @@ fn scroll_preserves_selection_pixels_and_full_page_access() {
     {
         let mut app = App::with_path(path.clone(), true, false, false);
         assert!(app.error.is_empty());
-        assert_eq!(app.rows.len(), 500);
+        assert_eq!(app.row_count(), 500);
+        assert_eq!(app.pages(), 5);
+        assert_eq!(app.rows.len(), PAGE);
+        assert!(app.title().ends_with("(500)"));
         assert_eq!(app.thumbs.len(), 3);
         assert!(app.rows[..PAGE].iter().all(|r| !r.format_names.is_empty()));
         let initial = app.selected_key().unwrap();
@@ -105,6 +110,10 @@ fn scroll_preserves_selection_pixels_and_full_page_access() {
         drop(app.update(Message::Page(1)));
         assert_eq!(app.thumbs.len(), 0);
         assert_eq!(app.page, 1);
+        assert_eq!(app.rows.len(), 500);
+        let ordered = db.rows("", 0).unwrap();
+        assert!(app.rows.iter().map(|r| r.key).eq(ordered.iter().map(|r| r.key)));
+        assert_eq!(app.selected_key(), Some(ordered[PAGE].key));
         drop(app.update(Message::Page(-1)));
         assert!(app.thumbs.get(&app.rows[95].id).is_some());
         assert_eq!(app.selected_key(), Some(initial));
@@ -122,10 +131,30 @@ fn scroll_preserves_selection_pixels_and_full_page_access() {
             Some(fixtures::SIZE)
         );
         assert!(app.error.is_empty());
+        let mut keys = App::with_path(path.clone(), true, false, false);
+        drop(keys.update(Message::Move(99)));
+        assert_eq!(keys.selected_key(), Some(ordered[99].key));
+        drop(keys.update(Message::Move(1)));
+        assert_eq!((keys.page, keys.selected_key()), (1, Some(ordered[100].key)));
+        drop(keys.update(Message::Move(-1)));
+        assert_eq!((keys.page, keys.selected_key()), (0, Some(ordered[99].key)));
+        let mut search = App::with_path(path.clone(), true, false, false);
+        drop(search.update(Message::Query("0000 ".into())));
+        assert_eq!(search.row_count(), 1);
+        assert_eq!(search.selected_key(), Some(ordered.last().unwrap().key));
         let quick = App::with_path(path.clone(), true, false, true);
         assert_eq!(quick.thumbs.len(), fixtures::IMAGES);
         assert_eq!(db.count().unwrap(), 500);
         assert!(db.parts(&initial).unwrap() == original);
+
+        // The host may delete the selected entry before the next revision tick.
+        let mut changed = App::with_path(path.clone(), true, false, false);
+        Store::modify(&path, &initial, 2, false).unwrap();
+        drop(changed.update(Message::Page(1)));
+        assert_eq!(changed.page, 0);
+        assert_eq!(changed.row_count(), 499);
+        assert_eq!(changed.selected_key(), Some(ordered[1].key));
+        assert!(changed.error.is_empty());
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

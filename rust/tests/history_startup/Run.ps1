@@ -13,7 +13,7 @@ function Micros([long]$ticks){
  # Stopwatch and the Rust marker both use the same machine-wide QPC clock.
  return [long][Math]::Floor(1e6*$ticks/[Diagnostics.Stopwatch]::Frequency)
 }
-function Open-Host([string]$directory,[bool]$eager){
+function Open-Host([string]$directory,[string]$mode){
  $psi=[Diagnostics.ProcessStartInfo]::new($LabHost)
  $psi.UseShellExecute=$false
  $psi.CreateNoWindow=$true
@@ -22,7 +22,8 @@ function Open-Host([string]$directory,[bool]$eager){
  $psi.RedirectStandardError=$true
  $psi.StandardInputEncoding=[Text.UTF8Encoding]::new($false,$true)
  $psi.Environment['APPSHELF_LAB_TIMING']='CB001'
- $psi.Environment['APPSHELF_LAB_TIMING_EAGER']=[string][int]$eager
+ $psi.Environment['APPSHELF_LAB_TIMING_EAGER']=[string][int]($mode -eq 'eager')
+ $psi.Environment['APPSHELF_LAB_ALL_ROWS']=[string][int]($mode -ne 'startup')
  $p=[Diagnostics.Process]::Start($psi)
  try{
   [void](Request 'hello' @{pluginId='mishakov1c.clipboard.icedlab';pluginVersion='0.0.1';locale='en-US';dataDirectory=$directory})
@@ -67,10 +68,24 @@ function Read-Marks($p,$ui,[bool]$again){
  if($again -and $t.ContainsKey('spawn')){throw 'CB001 unexpected second spawn'}
  return @{at=$t;n=$n}
 }
-function Measure-Open($p,[int]$rows,[int]$images,[bool]$eager){
+function Measure-Open($p,[int]$rows,[int]$images,[bool]$eager,[bool]$shortcut=$false){
  $timing=@{}
- $first=Request 'invoke' @{commandId='open'} -Timings $timing
- $childId=[int]$first.uiPid
+ if($shortcut){
+  if((Request 'labStatus').historyHotkey -ne 0x48){throw 'CB001 history hotkey not registered'}
+  ActivateWriter
+  $timing.start=[Diagnostics.Stopwatch]::GetTimestamp()
+  [IntegratedWindow]::Chord(0x48,$true)
+  $wait=[Diagnostics.Stopwatch]::StartNew()
+  do{
+   [Windows.Forms.Application]::DoEvents()
+   $childId=[int](Request 'labStatus').historyPid
+   if($childId -gt 0){break}
+   Start-Sleep -Milliseconds 10
+  }while($wait.ElapsedMilliseconds -lt 10000)
+ }else{
+  $first=Request 'invoke' @{commandId='open'} -Timings $timing
+  $childId=[int]$first.uiPid
+ }
  if($childId -le 0){throw 'CB001 missing history process'}
  $ui=[Diagnostics.Process]::GetProcessById($childId)
  [void]$ui.Handle
@@ -92,19 +107,29 @@ function Measure-Open($p,[int]$rows,[int]$images,[bool]$eager){
   }
 
   $repeat=@{}
-  $again=Request 'invoke' @{commandId='open'} -Timings $repeat
-  if($again.uiPid -ne $childId){throw 'CB001 history PID changed on repeated open'}
-  [void](Read-Marks $p $ui $true)
+  if($shortcut){
+   ActivateWriter
+   $repeat.start=[Diagnostics.Stopwatch]::GetTimestamp()
+   [IntegratedWindow]::Chord(0x48,$true)
+   $reused=Read-Marks $p $ui $true
+   $reactivation=$reused.at.active-(Micros $repeat.start)
+   if((Request 'labStatus').historyPid -ne $childId){throw 'CB001 shortcut changed history PID'}
+  }else{
+   $again=Request 'invoke' @{commandId='open'} -Timings $repeat
+   if($again.uiPid -ne $childId){throw 'CB001 history PID changed on repeated open'}
+   [void](Read-Marks $p $ui $true)
+   $reactivation=(Micros $repeat.reply)-(Micros $repeat.start)
+  }
   if([IntegratedWindow]::FindVisibleWindow($childId,$title) -ne $window -or
      -not [IntegratedWindow]::Responds($window,$childId)){throw 'CB001 reactivation failed'}
   CloseUI $ui
  }finally{$ui.Dispose()}
 
  $start=Micros $timing.start
- $reply=Micros $timing.reply
+
  $returnEvent=if($t.ContainsKey('deferred')){$t.deferred}else{$t.active}
  $sample=[ordered]@{
-  decoded_count=$n.thumbs;ipc_in=$t.dispatch-$start;ipc_out=$reply-$returnEvent
+  decoded_count=$n.thumbs
   spawn_call=$t.spawned-$t.spawn;spawn_to_main=$t.main-$t.spawn
   before_iced=$t.iced-$t.main;iced_to_init=$t.init-$t.iced
   sqlite_watch=$t.watched-$t.watch;list=$t.rows-$t.watched
@@ -112,46 +137,65 @@ function Measure-Open($p,[int]$rows,[int]$images,[bool]$eager){
   page_at=$t.page-$start;view_at=$t.view-$start;page_to_redraw=$t.redraw-$t.page
   redraw_at=$t.redraw-$start;iced_ack_at=$t.interactive-$start
   visible_at=$t.visible-$start;activation_at=$t.active-$start
-  deferred=[int]$t.ContainsKey('deferred');reply_at=$reply-$start
-  window_ack_at=(Micros $ack)-$start;reactivate=(Micros $repeat.reply)-(Micros $repeat.start)
+  deferred=[int]$t.ContainsKey('deferred')
+  window_ack_at=(Micros $ack)-$start;reactivate=$reactivation
+ }
+ if($shortcut){
+  $sample.shortcut_in=$t.dispatch-$start
+ }else{
+  $reply=Micros $timing.reply
+  $sample.ipc_in=$t.dispatch-$start
+  $sample.ipc_out=$reply-$returnEvent
+  $sample.reply_at=$reply-$start
  }
  foreach($value in $sample.Values){if($value -lt 0){throw 'CB001 inconsistent timestamp order'}}
  return $sample
 }
 
+function Write-Samples($runs,$label){
+  $median=[ordered]@{}
+  foreach($key in $runs[0].Keys){
+   $median[$key]=@($runs[1..5] | ForEach-Object {$_[$key]} | Sort-Object)[2]
+  }
+  Write-Host "$label first_us $($runs[0] | ConvertTo-Json -Compress)"
+  Write-Host "$label reopen_median5_us $($median | ConvertTo-Json -Compress)"
+}
+
 foreach($case in @('0-0','500-0','500-20','5000-0','5000-20')){
  $rows,$images=$case.Split('-')
  $sessions=@{}
- $samples=@{eager=@();viewport=@()}
+ $samples=@{eager=@();viewport=@();startup=@()}
  try{
   $folder=Join-Path $base $case
   $older=Get-FileHash -LiteralPath (Join-Path $folder 'eager/lab-history.sqlite')
   $newer=Get-FileHash -LiteralPath (Join-Path $folder 'viewport/lab-history.sqlite')
-  if($older.Hash -cne $newer.Hash){throw 'CB001 profiles differ'}
-  foreach($mode in @('eager','viewport')){
-   $sessions[$mode]=Open-Host (Join-Path $folder $mode) ($mode -eq 'eager')
+  if($older.Hash -cne $newer.Hash -or $older.Hash -cne (Get-FileHash -LiteralPath (Join-Path $folder 'startup/lab-history.sqlite')).Hash){throw 'CB001 profiles differ'}
+  foreach($mode in @('eager','viewport','startup')){
+   $sessions[$mode]=Open-Host (Join-Path $folder $mode) $mode
   }
   # The first launch for each profile is shown separately. Alternate order
   # for the next five samples. Every launch starts a new UI on the same host.
   for($i=0;$i -lt 6;$i++){
-   $order=if($i%2){'viewport','eager'}else{'eager','viewport'}
+   $order=if($i%2){'startup','viewport','eager'}else{'eager','viewport','startup'}
    foreach($mode in $order){
     $samples[$mode]+=Measure-Open $sessions[$mode] $rows $images ($mode -eq 'eager')
    }
   }
-  foreach($mode in @('eager','viewport')){
+  foreach($mode in @('eager','viewport','startup')){
    $p=$sessions[$mode]
    if((Request 'labStatus').recording -ne $false){throw 'CB001 unintended recording'}
+   Write-Samples $samples[$mode] "CB001 $mode rows=$rows images=$images"
+   if($mode -ne 'eager'){
+    if(-not (Request 'labHotkey' @{key=0x48;history=$true}).accepted){throw 'CB001 Ctrl+Shift+H unavailable'}
+    $keys=@()
+    for($i=0;$i -lt 6;$i++){ $keys+=Measure-Open $p $rows $images $false $true }
+    Write-Samples $keys "CB001 key-$mode rows=$rows images=$images"
+    if((Request 'labStatus').recording -ne $false){throw 'CB001 recording changed'}
+    if(-not (Request 'labHotkey' @{key=0;history=$true}).accepted){throw 'CB001 unregister failed'}
+   }
    [void](Request 'shutdown')
    if(-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0){throw 'CB001 lab host shutdown failed'}
-   $runs=$samples[$mode]
-   $median=[ordered]@{}
-   foreach($key in $runs[0].Keys){
-    $median[$key]=@($runs[1..5] | ForEach-Object {$_[$key]} | Sort-Object)[2]
-   }
-   $label="CB001 $mode rows=$rows images=$images"
-   Write-Host "$label first_us $($runs[0] | ConvertTo-Json -Compress)"
-   Write-Host "$label reopen_median5_us $($median | ConvertTo-Json -Compress)"
+
   }
  }finally{
   foreach($process in $sessions.Values){Close-Host $process}

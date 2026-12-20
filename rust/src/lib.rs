@@ -254,11 +254,18 @@ impl Store{
  pub fn rows(&self,query:&str,filter:usize)->Result<Vec<Row>,String>{
   let mask=history_filter_mask(filter)?;
   let rows=self.0.list(query,mask,filter==4,filter==5).map_err(|e|e.to_string())?;
-  Ok(rows.into_iter().map(|r|{
+  Ok(Self::map_rows(rows))
+ }
+ pub fn first_page(&self,limit:usize)->Result<(Vec<Row>,usize),String>{
+  let (rows,total)=self.0.first_page(limit).map_err(|e|e.to_string())?;
+  Ok((Self::map_rows(rows),total))
+ }
+ fn map_rows(rows:Vec<storage::Metadata>)->Vec<Row>{
+  rows.into_iter().map(|r|{
    let kind=if r.formats&8!=0{"image"}else if r.formats&16!=0{"files"}else{"text"};
    let title=if r.summary.is_empty(){"Image".into()}else{r.summary.chars().take(90).collect()};
    Row{id:r.id,key:r.key,kind:kind.into(),title,pinned:r.pinned,favorite:r.favorite,source:r.source,captured:r.captured,bytes:r.bytes,formats:r.formats,format_names:Vec::new()}
-  }).collect())
+  }).collect()
  }
  pub fn detail(&self,id:i64)->Result<Detail,String>{
   let parts=self.0.read_id(id).map_err(|e|e.to_string())?.ok_or("Missing history entry")?;Self::describe_parts(parts)

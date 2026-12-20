@@ -156,7 +156,7 @@ fn pick_menu_style(_: &Theme)->iced::widget::overlay::menu::Style{
 }
 fn search_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("history-search")}
 fn exclusions_id()->iced::widget::text_input::Id{iced::widget::text_input::Id::new("privacy-exclusions")}
-struct App{cleanup:Option<manual_cleanup::Review>,menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:history_thumbnails::Thumbnails,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics_open:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
+struct App{cleanup:Option<manual_cleanup::Review>,menu:Option<bool>,history_hotkey:Option<u32>,manager_link:bool,manager_pending:storage::manager_requests::Requests,quick_offset:f32,quick_height:f32,viewer:bool,viewer_key:Option<[u8;32]>,viewer_child:Option<std::process::Child>,image_click:Option<std::time::Instant>,zoom:Option<f32>,pan:bool,cursor:Option<iced::Point>,pan_offset:scrollable::AbsoluteOffset,pan_max:scrollable::AbsoluteOffset,panes:pane_grid::State<bool>,context:Option<i64>,last_click:Option<(i64,std::time::Instant)>,path:PathBuf,en:bool,settings:bool,quick:bool,query:String,filter:usize,page:usize,initial_total:Option<usize>,rows:Vec<Row>,selected:Option<i64>,detail:Option<Detail>,preview:Option<image::Handle>,thumbs:history_thumbnails::Thumbnails,error:String,confirm:Option<Confirm>,formats:Vec<String>,chosen:Option<String>,show_preview:bool,watch:Option<Store>,revision:i64,prefs:Preferences,dirty:bool,notice:String,target:Option<storage::restore::PasteTarget>,hotkey:Option<u32>,hotkey_pending:bool,recording:bool,record_pending:bool,record_fault:bool,exclusions:String,privacy_pending:bool,diagnostics_open:bool,diagnostics:Option<storage::diagnostics::Diagnostics>}
 #[derive(Debug,Clone,Copy)]enum Confirm{Delete([u8;32]),Clear(bool)}
 #[derive(Debug,Clone)]enum Message{
  CleanupDays(u8),PreviewCleanup,ApplyCleanup,
@@ -174,18 +174,23 @@ impl App{
  fn with_mode(path:PathBuf,en:bool,settings:bool,quick:bool,viewer:bool)->Self{
   let mut prefs=preferences(&path,settings,quick);if viewer{prefs.width=1000.0;prefs.height=740.0;}
   let exclusions=if settings{storage::privacy::Policy::load(&path).map(|p|p.exclusions.join("; ")).unwrap_or_default()}else{String::new()};
-  let mut a=Self{cleanup:None,menu:None,history_hotkey:std::env::var("APPSHELF_HISTORY_HOTKEY").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),manager_link:!viewer&&!settings&&!quick&&std::env::var_os("APPSHELF_UI_MANAGER").is_some(),manager_pending:Default::default(),quick_offset:0.0,quick_height:(prefs.height-160.0).max(60.0),viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics_open:false,diagnostics:None};
+  let mut a=Self{cleanup:None,menu:None,history_hotkey:std::env::var("APPSHELF_HISTORY_HOTKEY").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),manager_link:!viewer&&!settings&&!quick&&std::env::var_os("APPSHELF_UI_MANAGER").is_some(),manager_pending:Default::default(),quick_offset:0.0,quick_height:(prefs.height-160.0).max(60.0),viewer,viewer_key:None,viewer_child:None,image_click:None,zoom:None,pan:false,cursor:None,pan_offset:scrollable::AbsoluteOffset{x:0.0,y:0.0},pan_max:scrollable::AbsoluteOffset{x:0.0,y:0.0},panes:panes(prefs.split),context:None,last_click:None,path,en,settings,quick,query:String::new(),filter:0,page:0,initial_total:None,rows:Vec::new(),selected:None,detail:None,preview:None,thumbs:Default::default(),error:String::new(),confirm:None,formats:Vec::new(),chosen:None,show_preview:prefs.preview,watch:None,revision:-1,prefs,dirty:false,notice:String::new(),target:std::env::var("APPSHELF_LAB_PASTE_TARGET").ok().and_then(|s|serde_json::from_str(&s).ok()),hotkey:std::env::var("APPSHELF_LAB_HOTKEY_UI").ok().and_then(|s|s.parse::<u32>().ok()).filter(|k|HOTKEYS.contains(k)),hotkey_pending:false,recording:std::env::var("APPSHELF_LAB_RECORDING").as_deref()==Ok("1"),record_pending:false,record_fault:false,exclusions,privacy_pending:false,diagnostics_open:false,diagnostics:None};
   if !settings{
    #[cfg(not(feature="candidate"))]storage::lab_startup::mark("watch",0);
    a.check_revision();
    #[cfg(not(feature="candidate"))]storage::lab_startup::mark("watched",0);
-   if !viewer{a.reload();}
+   if !viewer{
+    #[cfg(feature="candidate")] let initial=!quick;
+    #[cfg(not(feature="candidate"))] let initial=!quick&&!storage::lab_startup::legacy_list();
+    a.read_rows(initial);
+   }
   }
   a
  }
  fn t<'a>(&self,ru:&'a str,en:&'a str)->&'a str{if self.en{en}else{ru}}
- fn title(&self)->String{if self.viewer{self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer").into()}else if self.settings{self.t("ClipboardPlugin — Настройки","ClipboardPlugin — Settings").into()}else if self.quick{self.t("Буфер обмена — Быстрый доступ","Clipboard — Quick access").into()}else{format!("{} ({})",self.t("AppShelf — Буфер обмена","AppShelf — Clipboard"),self.cleanup.as_ref().map_or(self.rows.len(),|r|r.plan.remove()+r.plan.keep()))}}
- fn pages(&self)->usize{self.rows.len().div_ceil(PAGE).max(1)}
+ fn title(&self)->String{if self.viewer{self.t("Буфер обмена — Просмотр изображения","Clipboard — Image viewer").into()}else if self.settings{self.t("ClipboardPlugin — Настройки","ClipboardPlugin — Settings").into()}else if self.quick{self.t("Буфер обмена — Быстрый доступ","Clipboard — Quick access").into()}else{format!("{} ({})",self.t("AppShelf — Буфер обмена","AppShelf — Clipboard"),self.cleanup.as_ref().map_or(self.row_count(),|r|r.plan.remove()+r.plan.keep()))}}
+ fn row_count(&self)->usize{self.initial_total.unwrap_or(self.rows.len())}
+ fn pages(&self)->usize{self.row_count().div_ceil(PAGE).max(1)}
  fn range(&self)->std::ops::Range<usize>{let from=(self.page*PAGE).min(self.rows.len());from..(from+PAGE).min(self.rows.len())}
  fn check_revision(&mut self)->bool{
   if self.settings{return false;}
@@ -300,19 +305,41 @@ impl App{
    }
   }
  }
- fn reload(&mut self){
+ fn reload(&mut self){self.read_rows(false);}
+ fn read_rows(&mut self,initial:bool){
   if self.settings{return;}
+  self.initial_total=None;
   self.error.clear();self.page=0;self.rows.clear();self.selected=None;self.detail=None;self.preview=None;self.thumbs.clear();
   match Store::readonly(&self.path){
+   Ok(Some(s)) if initial=>match s.first_page(PAGE){
+    Ok((rows,total))=>{self.rows=rows;self.initial_total=Some(total);},
+    Err(e)=>self.error=e,
+   },
    Ok(Some(s))=>match s.rows(&self.query,self.filter){Ok(rows)=>self.rows=rows,Err(e)=>self.error=e},
    Ok(None)=>{},Err(e)=>self.error=e
   }
-  #[cfg(not(feature="candidate"))]storage::lab_startup::mark("rows",self.rows.len());
+  #[cfg(not(feature="candidate"))]storage::lab_startup::mark("rows",self.row_count());
   if self.quick{self.rows.truncate(PAGE);}
   self.load_page();
  }
+ // Defer reading older metadata until navigation needs it. A concurrent
+ // insert or eviction must not turn a stale row index into another selection.
+ fn ensure_rows(&mut self,index:usize)->bool{
+  if index<self.rows.len()||self.row_count()<=self.rows.len(){return true;}
+  let result=Store::readonly(&self.path).and_then(|s|match s{
+   Some(db)=>db.rows("",0),None=>Ok(Vec::new())
+  });
+  match result{
+   Ok(rows) if self.rows.iter().map(|r|(r.id,r.key)).eq(rows.iter().take(self.rows.len()).map(|r|(r.id,r.key)))=>{
+    self.rows=rows;self.initial_total=None;true
+   }
+   Ok(_)=>{self.refresh_preserving();false}
+   Err(e)=>{self.error=e;false}
+  }
+ }
  fn load_page(&mut self){
   self.thumbs.clear();
+  let mut preselected=false;
   if let Ok(Some(s))=Store::readonly(&self.path){
    for i in self.range(){
     match s.list_format_names(&self.rows[i].key){
@@ -324,11 +351,16 @@ impl App{
    if storage::lab_startup::enabled(){storage::lab_startup::mark("headers",self.range().filter(|&i|!self.rows[i].format_names.is_empty()).count());}
    if (self.quick||self.show_preview)&&!self.settings{
     let page=self.range();
-    self.thumbs.prime(&s,&self.rows[page],self.quick,self.prefs.height);
+    if self.initial_total.is_some()&&self.rows.first().is_some_and(|r|r.format_names==["png"]){
+     self.select(Some(self.rows[0].id));
+     preselected=true;
+    }
+    let png=if preselected&&self.chosen.as_deref()==Some("png"){self.preview.as_ref()}else{None};
+    self.thumbs.prime(&s,&self.rows[page],self.quick,self.prefs.height,png);
    }
   }
   #[cfg(not(feature="candidate"))]storage::lab_startup::mark("thumbs",self.thumbs.len());
-  self.select(self.rows.get(self.page*PAGE).map(|r|r.id));
+  if !preselected{self.select(self.rows.get(self.page*PAGE).map(|r|r.id));}
   #[cfg(not(feature="candidate"))]
   if storage::lab_startup::enabled(){
    let selected=match &self.detail{
@@ -463,7 +495,10 @@ impl App{
    Message::Split(e)=>{let ratio=e.ratio.clamp(0.28,0.72);self.panes.resize(e.split,ratio);self.prefs.split=ratio;self.dirty=true;},
    Message::RowMenu(id)=>{if !self.quick&&!self.settings{self.select(Some(id));self.context=Some(id);}},Message::DismissMenu=>self.context=None,
    Message::Query(q)=>{self.last_click=None;self.query=q.chars().take(256).collect();self.reload();if self.quick{self.quick_offset=0.0;return scrollable::scroll_to(scrollable::Id::new("quick-list"),scrollable::AbsoluteOffset{x:0.0,y:0.0});}},Message::Filter(f)=>{self.filter=f;self.reload();},Message::Select(id)=>self.select(Some(id)),
-   Message::Page(d)=>{self.page=(self.page as i32+d).clamp(0,self.pages() as i32-1) as usize;self.load_page();},
+   Message::Page(d)=>{
+    let target=(self.page as i32+d).clamp(0,self.pages() as i32-1) as usize;
+    if self.ensure_rows(target*PAGE){self.page=target.min(self.pages()-1);self.load_page();}
+   },
    Message::Refresh=>{self.refresh_preserving();if self.settings{self.recording_request(0x102);}},
    Message::Flag(k,a,v)=>{self.context=None;self.confirm=None;self.modify(k,a,v);},
    Message::Ask(c)=>{self.menu=None;self.context=None;self.confirm=Some(c)},Message::Cancel=>self.confirm=None,
@@ -476,7 +511,10 @@ impl App{
      self.thumbs.resized(&self.path,&self.rows[page],s.height);
     }
     if (340.0..=2400.0).contains(&s.width)&&(300.0..=1600.0).contains(&s.height)&&(self.prefs.width!=s.width||self.prefs.height!=s.height){self.prefs.width=s.width;self.prefs.height=s.height;self.dirty=true;self.recompute_pan();}},
-   Message::Move(d)=>{if !self.settings&&self.confirm.is_none()&&!self.rows.is_empty(){let i=self.selected.and_then(|id|self.rows.iter().position(|r|r.id==id)).unwrap_or(0);let next=(i as i32+d).clamp(0,self.rows.len() as i32-1) as usize;if next/PAGE!=self.page{self.page=next/PAGE;self.load_page();}self.last_click=None;self.select(Some(self.rows[next].id));if self.quick{let y=next as f32*59.0;let offset=if y<self.quick_offset{y}else if y+54.0>self.quick_offset+self.quick_height{(y+54.0-self.quick_height).max(0.0)}else{self.quick_offset};if offset!=self.quick_offset{self.quick_offset=offset;return scrollable::scroll_to(scrollable::Id::new("quick-list"),scrollable::AbsoluteOffset{x:0.0,y:offset});}}}},
+   Message::Move(d)=>{if !self.settings&&self.confirm.is_none()&&!self.rows.is_empty(){let i=self.selected.and_then(|id|self.rows.iter().position(|r|r.id==id)).unwrap_or(0);let next=(i as i32+d).clamp(0,self.row_count() as i32-1) as usize;
+    if !self.ensure_rows(next){return Task::none();}
+    let next=next.min(self.rows.len()-1);
+    if next/PAGE!=self.page{self.page=next/PAGE;self.load_page();}self.last_click=None;self.select(Some(self.rows[next].id));if self.quick{let y=next as f32*59.0;let offset=if y<self.quick_offset{y}else if y+54.0>self.quick_offset+self.quick_height{(y+54.0-self.quick_height).max(0.0)}else{self.quick_offset};if offset!=self.quick_offset{self.quick_offset=offset;return scrollable::scroll_to(scrollable::Id::new("quick-list"),scrollable::AbsoluteOffset{x:0.0,y:offset});}}}},
    Message::FocusSearch=>{if !self.settings{return iced::widget::text_input::focus(search_id());}},
    Message::PinSelected=>{if !self.settings&&!self.quick&&self.confirm.is_none(){if let Some(r)=self.rows.iter().find(|r|Some(r.id)==self.selected){let (k,v)=(r.key,!r.pinned);self.modify(k,0,v);}}},
    Message::FavoriteSelected=>{if !self.settings&&!self.quick&&self.confirm.is_none(){if let Some(r)=self.rows.iter().find(|r|Some(r.id)==self.selected){let (k,v)=(r.key,!r.favorite);self.modify(k,1,v);}}},
@@ -806,7 +844,7 @@ impl App{
   if !self.error.is_empty(){footer=footer.push(text(&self.error).size(12));}
   let mut status=row![].spacing(8).align_y(iced::Alignment::Center);
   if self.manager_link{let (label,rgb)=if self.record_fault{(self.t("Ошибка записи","Recording error"),[226,112,123])}else if self.recording{(self.t("Запись","Recording"),[110,195,155])}else{(self.t("Пауза","Paused"),[216,184,108])};status=status.push(icon(Icon::Dot,rgb,12.)).push(text(label).size(12).color(color(rgb[0],rgb[1],rgb[2])));}
-  status=status.push(text(format!("{}: {} | {}: {}/{}",self.t("Записей","Entries"),self.rows.len(),self.t("Страница","Page"),self.page+1,self.pages())).size(12).width(Length::Fill)).push(icon_action(Icon::Left,ICON_NORMAL,self.t("Предыдущая страница","Previous page"),(self.page>0).then_some(Message::Page(-1)))).push(icon_action(Icon::Right,ICON_NORMAL,self.t("Следующая страница","Next page"),(self.page+1<self.pages()).then_some(Message::Page(1))));
+  status=status.push(text(format!("{}: {} | {}: {}/{}",self.t("Записей","Entries"),self.row_count(),self.t("Страница","Page"),self.page+1,self.pages())).size(12).width(Length::Fill)).push(icon_action(Icon::Left,ICON_NORMAL,self.t("Предыдущая страница","Previous page"),(self.page>0).then_some(Message::Page(-1)))).push(icon_action(Icon::Right,ICON_NORMAL,self.t("Следующая страница","Next page"),(self.page+1<self.pages()).then_some(Message::Page(1))));
   footer=footer.push(status);
   // PaneGrid calls its view once for each pane; construct each element inside
   // that callback through dedicated helpers rather than cloning widgets.

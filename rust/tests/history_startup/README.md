@@ -20,10 +20,17 @@ timers. The opt-in markers and this test are excluded from candidate builds.
   the same PID and HWND. Close only that window, verify its process exits, and
   repeat five times. First launch per profile is not a cold OS boot.
 * The paired test uses separate byte-identical profiles on the same runner.
-  It alternates the order of the old eager strategy and the viewport strategy,
+  It alternates the order of eager, viewport (1.0.0) and startup (first page
+  plus selected PNG reuse) for the indicator,
   checks exact initial counts, and separately scrolls through every thumbnail
   and compares the pixels with eager decoding. decoded_count is a count;
   deferred is a flag for an early IPC reply during a slow launch.
+* The same hosts then register Ctrl+Shift+H one at a time for viewport and
+  startup. Each shortcut starts a fresh UI or reactivates the existing window.
+  The first shortcut is measured after indicator tests on that host. For these
+  samples the start is the test writer sending the chord. Compare window_ack_at
+  and iced_ack_at. Selected PNG preparation can now happen during thumbnail
+  setup, so consider thumbs and selected together.
 * Filter the Windows manager log for CB001. first_us is the first launch;
   reopen_median5_us is the per-metric median of the five fresh UI processes
   for the same running host. reactivate is a separate invoke while already
